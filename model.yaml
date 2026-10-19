@@ -1,8 +1,15 @@
 ## MEDS-DEV descriptor for EveryQuery. This retains the established command-slot interface.
 ## Zero-shot commands receive the task itself through {task_criteria_path}, which needs the MEDS-DEV
 ## passthrough described in SPEC.md section 2.4 (the analogue of {predicates_path}).
+##
+## The `${oc.env:EQ_*_ARGS,''}` suffixes let a caller append run-specific `key=value` arguments (the test
+## gate passes `settings_file=<yaml>` for a laptop-sized run); MEDS-DEV resolves them when it loads this
+## file, and an unset variable expands to nothing, leaving EveryQuery's production defaults.
+##
+## `predict` writes into `{output_dir}/predictions`, not `{output_dir}`: MEDS-DEV keeps its own `cmd.sh`
+## and `.done` in `{output_dir}`, and artifacts are published by atomically replacing their directory.
 metadata:
-  description: "EveryQuery implemented against the minimal MEDS model contract."
+  description: "EveryQuery (conditional multitask) used zero-shot through an ACES-to-EveryQuery task translator."
   contacts:
     - name: "Florent Pollet"
       email: "ffp2106@cumc.columbia.edu"
@@ -10,11 +17,10 @@ metadata:
 commands:
   unsupervised:
     train: |-
-      meds-model preprocess_data external_meds_dir={dataset_dir} external_predicates_file={predicates_path} output_data_dir={output_dir}/data do_overwrite=true
-      meds-model pretrain input_data_dir={output_dir}/data output_pretrained_model_dir={output_dir}/pretrained
+      meds-model preprocess_data external_meds_dir={dataset_dir} external_predicates_file={predicates_path} output_data_dir={output_dir}/data do_overwrite=true ${oc.env:EQ_PREPROCESS_ARGS,''}
+      meds-model pretrain input_data_dir={output_dir}/data output_pretrained_model_dir={output_dir}/pretrained do_overwrite=true ${oc.env:EQ_PRETRAIN_ARGS,''}
   supervised:
     train: null
     predict: |-
-      meds-model infer input_data_dir={model_initialization_dir}/data input_pretrained_model_dir={model_initialization_dir}/pretrained external_labels_dir={labels_dir} external_task_criteria_file={task_criteria_path} external_predicates_file={predicates_path} output_inference_subdir=inference/materialized do_overwrite=true
-      meds-model predict input_data_dir={model_initialization_dir}/data input_inference_subdir=inference/materialized external_labels_dir={labels_dir} external_task_criteria_file={task_criteria_path} external_predicates_file={predicates_path} splits=[{split}] output_predictions_dir={output_dir} do_overwrite=true
-
+      meds-model infer input_data_dir={model_initialization_dir}/data input_pretrained_model_dir={model_initialization_dir}/pretrained external_labels_dir={labels_dir} external_task_criteria_file={task_criteria_path} external_predicates_file={predicates_path} splits=[{split}] output_inference_subdir=inference/materialized do_overwrite=true ${oc.env:EQ_INFER_ARGS,''}
+      meds-model predict input_data_dir={model_initialization_dir}/data input_inference_subdir=inference/materialized external_labels_dir={labels_dir} external_task_criteria_file={task_criteria_path} external_predicates_file={predicates_path} splits=[{split}] output_predictions_dir={output_dir}/predictions do_overwrite=true

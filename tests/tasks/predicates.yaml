@@ -1,0 +1,31 @@
+# Dataset predicates for tests/synthetic_ehr.py, named and shaped like MEDS-DEV's MIMIC-IV predicates.
+# The two task files next to this one are verbatim copies of MEDS-DEV @ 19a8aa3:
+#   mortality_in_icu_first_24h.yaml  <- src/MEDS_DEV/tasks/mortality/in_icu/first_24h.yaml
+#   hyponatremia_first_24h.yaml      <- src/MEDS_DEV/tasks/abnormal_lab/blood_chemistry/hyponatremia/first_24h.yaml
+predicates:
+  hospital_admission:
+    code: { regex: "^HOSPITAL_ADMISSION//.*" }
+  hospital_discharge:
+    code: { regex: "^HOSPITAL_DISCHARGE//.*" }
+  icu_admission:
+    code: { regex: "^ICU_ADMISSION//.*" }
+  icu_discharge:
+    code: { regex: "^ICU_DISCHARGE//.*" }
+  sodium_1:
+    code: LAB//NA//mEq/L
+  sodium_2:
+    code: LAB//NA_POC//mEq/L
+  abnormally_low_sodium_1:
+    code: LAB//NA//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: False
+  abnormally_low_sodium_2:
+    code: LAB//NA_POC//mEq/L
+    value_min: null
+    value_max: 135
+    value_max_inclusive: False
+  sodium:
+    expr: or(sodium_1, sodium_2)
+  abnormally_low_sodium:
+    expr: or(abnormally_low_sodium_1, abnormally_low_sodium_2)

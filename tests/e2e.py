@@ -29,17 +29,149 @@ class MEDSDevRun:
     splits: Sequence[str]
 
 
+TASKS = Path(__file__).parent / "tasks"
+DEFAULT_TASK = TASKS / "mortality_in_icu_first_24h.yaml"
+DEFAULT_PREDICATES = TASKS / "predicates.yaml"
+
+# Laptop-scale settings. The production defaults are EveryQuery's own (commands.py, SAMPLER_KEYS).
+TINY = {
+    "preprocess_data": {"min_subjects_per_code": 2, "min_events_per_subject": 1},
+    "pretrain": {
+        "train_config": "_demo_train_conditional_multitask_ar",
+        "num_training_examples": 6000,
+        "num_bounds": 5,
+        "duration_min": 0.5,
+        "duration_max": 10,
+        "start_duration_min": 0.5,
+        "start_duration_max": 3,
+        "eventbound_fraction": 0.5,
+        "eventstart_fraction": 0.2,
+        "prediction_time_start_fraction": 0.4,
+        "min_prediction_times_per_subject": 1,
+        "max_workers": 1,
+        "seed": 1,
+        "train_overrides": [
+            "trainer.max_epochs=4",
+            "trainer.accelerator=auto",
+            "trainer.limit_val_batches=4",
+            "datamodule.batch_size=32",
+            "datamodule.config.max_seq_len=128",
+            "lightning_module.optimizer.lr=0.002",
+        ],
+    },
+    "infer": {},
+}
+
+_CACHE: dict[tuple, "E2EResult"] = {}
+
+
+def extract_labels(criteria: Path, predicates: Path, meds_dir: Path, labels_dir: Path) -> Path:
+    """The upstream cohort: ACES run on each split, as MEDS-DEV's ``meds-dev-task`` would."""
+    import polars as pl
+    from aces.config import TaskExtractorConfig
+    from aces_relaxations import extract
+
+    task = TaskExtractorConfig.load(Path(criteria), Path(predicates))
+    for split_dir in sorted(p for p in (Path(meds_dir) / "data").iterdir() if p.is_dir()):
+        data = pl.concat([pl.read_parquet(p) for p in sorted(split_dir.rglob("*.parquet"))])
+        out = Path(labels_dir) / split_dir.name
+        out.mkdir(parents=True, exist_ok=True)
+        extract(task, data).write_parquet(out / "0.parquet")
+    return Path(labels_dir)
+
+
 def run_e2e(tmp_path, **inputs):
-    """Run the selected profile; any ``external_*`` input given here overrides the local fixture's."""
-    raise NotImplementedError(
-        "Prepare a small MEDS input/task, execute the selected model profile's real commands, and return "
-        "E2EResult(artifacts, labels_dir, evaluated splits, external inputs used)."
-    )
+    """Run the four commands in process; ``external_*`` inputs override the synthetic fixture.
+
+    Results are cached per input set for the session: pretraining is the slow part, and every caller
+    only reads the artifacts.
+    """
+    key = tuple(sorted((k, str(v)) for k, v in inputs.items()))
+    if key in _CACHE:
+        return _CACHE[key]
+    from everyquery.__main__ import REPOSITORY
+
+    from .synthetic_ehr import build_icu_dataset
+
+    tmp_path = Path(tmp_path)
+    signal = inputs.pop("synthetic_signal", True)
+    criteria = Path(inputs.get("external_task_criteria_file", DEFAULT_TASK))
+    predicates = Path(inputs.get("external_predicates_file", DEFAULT_PREDICATES))
+    meds = Path(inputs.get("external_meds_dir") or build_icu_dataset(tmp_path / "meds", signal=signal))
+    labels = Path(inputs.get("external_labels_dir") or extract_labels(criteria, predicates, meds, tmp_path / "labels"))
+    splits = list(inputs.get("splits", ["held_out"]))
+    used = {
+        "external_meds_dir": meds,
+        "external_labels_dir": labels,
+        "external_task_criteria_file": criteria,
+        "external_predicates_file": predicates,
+    }
+    data, pretrained, predictions = tmp_path / "data", tmp_path / "pretrained", tmp_path / "predictions"
+    task_args = {k: str(v) for k, v in used.items() if k != "external_meds_dir"}
+    REPOSITORY.run("preprocess_data", {
+        "external_meds_dir": str(meds), "external_predicates_file": str(predicates), "output_data_dir": str(data),
+        **TINY["preprocess_data"],
+    })
+    REPOSITORY.run("pretrain", {
+        "input_data_dir": str(data), "output_pretrained_model_dir": str(pretrained), **TINY["pretrain"],
+    })
+    REPOSITORY.run("infer", {
+        "input_data_dir": str(data), "input_pretrained_model_dir": str(pretrained),
+        "output_inference_subdir": "inference/materialized", "splits": splits, **task_args, **TINY["infer"],
+    })
+    REPOSITORY.run("predict", {
+        "input_data_dir": str(data), "input_inference_subdir": "inference/materialized", "splits": splits,
+        "output_predictions_dir": str(predictions), **task_args,
+    })
+    artifacts = {
+        "preprocess_data": data,
+        "pretrain": pretrained,
+        "infer": data / "inference" / "materialized",
+        "predict": predictions,
+    }
+    result = E2EResult(artifacts=artifacts, labels_dir=labels, splits=splits, inputs=used)
+    _CACHE[key] = result
+    return result
+
+
+def write_settings(tmp_path) -> dict[str, str]:
+    """Write the tiny settings as YAML files and return the ``EQ_*_ARGS`` environment for ``model.yaml``."""
+    import yaml
+
+    env = {}
+    for command, variable in (("preprocess_data", "EQ_PREPROCESS_ARGS"), ("pretrain", "EQ_PRETRAIN_ARGS"),
+                              ("infer", "EQ_INFER_ARGS")):
+        path = Path(tmp_path) / f"{command}.settings.yaml"
+        path.write_text(yaml.safe_dump(TINY[command]))
+        env[variable] = f"settings_file={path}"
+    return env
 
 
 def prepare_meds_dev_run(meds_dev, tmp_path):
-    """Return ``MEDSDevRun(args, predictions_dir, labels_dir, splits)`` for this implementation."""
-    raise NotImplementedError("Configure the selected model profile's real MEDS-DEV run")
+    """``mode=full``: MEDS-DEV runs unsupervised train (preprocess + pretrain), then supervised predict
+    (infer + predict), threading ``model_initialization_dir``. The task reaches ``model.yaml`` as
+    ``{task_criteria_path}`` (MEDS-DEV PR #330); test-scale settings through ``EQ_*_ARGS``."""
+    from .synthetic_ehr import build_icu_dataset
+
+    tmp_path = Path(tmp_path)
+    dataset = build_icu_dataset(tmp_path / "dataset")
+    labels_dir = extract_labels(DEFAULT_TASK, DEFAULT_PREDICATES, dataset, tmp_path / "labels")
+    output_dir = tmp_path / "meds-dev-output"
+    os.environ.update(write_settings(tmp_path))
+    args = [
+        f"dataset_dir={dataset}",
+        f"labels_dir={labels_dir}",
+        f"output_dir={output_dir}",
+        f"predicates_path={DEFAULT_PREDICATES}",
+        f"task_criteria_path={DEFAULT_TASK}",
+        "dataset_name=synthetic_icu",
+        "task_name=mortality_in_icu",
+        "dataset_type=full",
+        "mode=full",
+        "do_overwrite=true",
+    ]
+    predictions_dir = output_dir / "synthetic_icu" / "mortality_in_icu" / "predict" / "predictions"
+    return MEDSDevRun(args=args, predictions_dir=predictions_dir, labels_dir=labels_dir, splits=["held_out"])
 
 
 def prepare_mimic_demo(meds_dev, tmp_path):
