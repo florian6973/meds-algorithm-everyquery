@@ -51,9 +51,15 @@ TINY = {
         "max_workers": 1,
         "seed": 1,
         "train_overrides": [
-            "trainer.max_epochs=4",
+            "trainer.max_epochs=5",
             "trainer.accelerator=auto",
-            "trainer.limit_val_batches=4",
+            # The demo config validates on 2 batches after every training batch and keeps the checkpoint
+            # with the lowest of those hundreds of noisy losses, which is often an unlearned early model
+            # (observed: AUROC 0.43 vs 0.72 on identical runs). Validate the whole tuning split once per
+            # epoch instead: 3/3 repeats reached AUROC 0.70-0.73, and the run is ~3x faster.
+            "trainer.limit_val_batches=1.0",
+            "trainer.val_check_interval=1.0",
+            "trainer.check_val_every_n_epoch=1",
             "datamodule.batch_size=32",
             "datamodule.config.max_seq_len=128",
             "lightning_module.optimizer.lr=0.002",
@@ -98,7 +104,9 @@ def run_e2e(tmp_path, **inputs):
     criteria = Path(inputs.get("external_task_criteria_file", DEFAULT_TASK))
     predicates = Path(inputs.get("external_predicates_file", DEFAULT_PREDICATES))
     meds = Path(inputs.get("external_meds_dir") or build_icu_dataset(tmp_path / "meds", signal=signal))
-    labels = Path(inputs.get("external_labels_dir") or extract_labels(criteria, predicates, meds, tmp_path / "labels"))
+    labels = Path(
+        inputs.get("external_labels_dir") or extract_labels(criteria, predicates, meds, tmp_path / "labels")
+    )
     splits = list(inputs.get("splits", ["held_out"]))
     used = {
         "external_meds_dir": meds,
@@ -108,21 +116,44 @@ def run_e2e(tmp_path, **inputs):
     }
     data, pretrained, predictions = tmp_path / "data", tmp_path / "pretrained", tmp_path / "predictions"
     task_args = {k: str(v) for k, v in used.items() if k != "external_meds_dir"}
-    REPOSITORY.run("preprocess_data", {
-        "external_meds_dir": str(meds), "external_predicates_file": str(predicates), "output_data_dir": str(data),
-        **TINY["preprocess_data"],
-    })
-    REPOSITORY.run("pretrain", {
-        "input_data_dir": str(data), "output_pretrained_model_dir": str(pretrained), **TINY["pretrain"],
-    })
-    REPOSITORY.run("infer", {
-        "input_data_dir": str(data), "input_pretrained_model_dir": str(pretrained),
-        "output_inference_subdir": "inference/materialized", "splits": splits, **task_args, **TINY["infer"],
-    })
-    REPOSITORY.run("predict", {
-        "input_data_dir": str(data), "input_inference_subdir": "inference/materialized", "splits": splits,
-        "output_predictions_dir": str(predictions), **task_args,
-    })
+    REPOSITORY.run(
+        "preprocess_data",
+        {
+            "external_meds_dir": str(meds),
+            "external_predicates_file": str(predicates),
+            "output_data_dir": str(data),
+            **TINY["preprocess_data"],
+        },
+    )
+    REPOSITORY.run(
+        "pretrain",
+        {
+            "input_data_dir": str(data),
+            "output_pretrained_model_dir": str(pretrained),
+            **TINY["pretrain"],
+        },
+    )
+    REPOSITORY.run(
+        "infer",
+        {
+            "input_data_dir": str(data),
+            "input_pretrained_model_dir": str(pretrained),
+            "output_inference_subdir": "inference/materialized",
+            "splits": splits,
+            **task_args,
+            **TINY["infer"],
+        },
+    )
+    REPOSITORY.run(
+        "predict",
+        {
+            "input_data_dir": str(data),
+            "input_inference_subdir": "inference/materialized",
+            "splits": splits,
+            "output_predictions_dir": str(predictions),
+            **task_args,
+        },
+    )
     artifacts = {
         "preprocess_data": data,
         "pretrain": pretrained,
@@ -139,8 +170,11 @@ def write_settings(tmp_path) -> dict[str, str]:
     import yaml
 
     env = {}
-    for command, variable in (("preprocess_data", "EQ_PREPROCESS_ARGS"), ("pretrain", "EQ_PRETRAIN_ARGS"),
-                              ("infer", "EQ_INFER_ARGS")):
+    for command, variable in (
+        ("preprocess_data", "EQ_PREPROCESS_ARGS"),
+        ("pretrain", "EQ_PRETRAIN_ARGS"),
+        ("infer", "EQ_INFER_ARGS"),
+    ):
         path = Path(tmp_path) / f"{command}.settings.yaml"
         path.write_text(yaml.safe_dump(TINY[command]))
         env[variable] = f"settings_file={path}"

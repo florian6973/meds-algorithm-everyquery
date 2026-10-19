@@ -74,7 +74,8 @@ class Plan:
             window=Window(**value["window"]),
             label_groups=tuple(tuple(group) for group in value["label_groups"]),
             conditions=tuple(
-                Condition(Window(**c["window"]), c["node"], c["answer"], c["source"]) for c in value["conditions"]
+                Condition(Window(**c["window"]), c["node"], c["answer"], c["source"])
+                for c in value["conditions"]
             ),
             denominator=tuple(value["denominator"]),
             steps=list(value["steps"]),
@@ -86,7 +87,9 @@ class UnposableTask(ValueError):
 
 
 class Planner:
-    def __init__(self, normalized: NormalizedTaskConfig, vocab: EQVocabulary, max_conditions: int = 4) -> None:
+    def __init__(
+        self, normalized: NormalizedTaskConfig, vocab: EQVocabulary, max_conditions: int = 4
+    ) -> None:
         self.cfg = normalized
         self.vocab = vocab
         self.max_conditions = max_conditions
@@ -99,10 +102,14 @@ class Planner:
         if name not in self._resolved:
             resolution = self.vocab.resolve(self.cfg.plain_predicates[name])
             if resolution.straddling:
-                self.steps.append(step(
-                    "value_bins", "approximation", "strengthening",
-                    f"{name}: bins straddling the threshold excluded: {list(resolution.straddling)}",
-                ))
+                self.steps.append(
+                    step(
+                        "value_bins",
+                        "approximation",
+                        "strengthening",
+                        f"{name}: bins straddling the threshold excluded: {list(resolution.straddling)}",
+                    )
+                )
             for note in resolution.unsupported:
                 self.steps.append(step("predicate_feature", "approximation", "unknown", f"{name}: {note}"))
             self._resolved[name] = resolution.leaves
@@ -125,10 +132,14 @@ class Planner:
             return nodes[0]
         chosen = max(nodes, key=lambda node: (self.vocab.frequency(node), node))
         direction = "weakening" if role == "bound" else "unknown"
-        self.steps.append(step(
-            f"{role}_event_subset", "approximation", direction,
-            f"{what} covers {list(nodes)}; EveryQuery takes one {role} event, so the most frequent, {chosen}, is used",
-        ))
+        self.steps.append(
+            step(
+                f"{role}_event_subset",
+                "approximation",
+                direction,
+                f"{what} covers {list(nodes)}; EveryQuery takes one {role} event, so the most frequent, {chosen}, is used",
+            )
+        )
         return chosen
 
     # -- windows -----------------------------------------------------------------------------------
@@ -153,30 +164,46 @@ class Planner:
             start_event = self.single_node(leaves, "start", f"{what}: start event {hop.event}")
             start_duration = EVENT_SENTINEL
             if hops[0] > 0:
-                self.steps.append(step(
-                    "offset_before_start_event", "approximation", "unknown",
-                    f"{what}: EveryQuery searches the start event from the prediction time, so the offset before it is dropped",
-                ))
+                self.steps.append(
+                    step(
+                        "offset_before_start_event",
+                        "approximation",
+                        "unknown",
+                        f"{what}: EveryQuery searches the start event from the prediction time, so the offset before it is dropped",
+                    )
+                )
             trailing = float(sum(edge.days for edge in prefix[hops[0] + 1 :]))
         if terminal.bound.left_inclusive:
-            self.steps.append(step(
-                "inclusive_start", "approximation", "strengthening",
-                f"{what}: an event exactly at the window start is outside EveryQuery's open window",
-            ))
+            self.steps.append(
+                step(
+                    "inclusive_start",
+                    "approximation",
+                    "strengthening",
+                    f"{what}: an event exactly at the window start is outside EveryQuery's open window",
+                )
+            )
         if terminal.is_temporal:
             days = terminal.days + trailing
             if trailing:
-                self.steps.append(step(
-                    "merged_offset", "approximation", "weakening",
-                    f"{what}: the {trailing:g}-day offset after the start event is merged into the window",
-                ))
+                self.steps.append(
+                    step(
+                        "merged_offset",
+                        "approximation",
+                        "weakening",
+                        f"{what}: the {trailing:g}-day offset after the start event is merged into the window",
+                    )
+                )
             duration = inclusive_days(days) if terminal.bound.right_inclusive else float(np.float32(days))
             return Window(start_duration, start_event, duration, None)
         if trailing:
-            self.steps.append(step(
-                "offset_after_start_event", "approximation", "unknown",
-                f"{what}: the {trailing:g}-day offset after the start event is dropped before an event bound",
-            ))
+            self.steps.append(
+                step(
+                    "offset_after_start_event",
+                    "approximation",
+                    "unknown",
+                    f"{what}: the {trailing:g}-day offset after the start event is dropped before an event bound",
+                )
+            )
         return Window(start_duration, start_event, EVENT_SENTINEL, self.bound_node(terminal, subtract, what))
 
     def bound_node(self, terminal, subtract: frozenset[str], what: str) -> str:
@@ -185,22 +212,34 @@ class Planner:
         leaves = self.predicate_leaves(terminal.event)
         if terminal.bound.right_inclusive and leaves & subtract:
             leaves = leaves - subtract
-            self.steps.append(step(
-                "competing_risk_bound", "approximation", "strengthening",
-                f"{what}: the counted codes are removed from the bound {terminal.event} (exact except when the "
-                "first counted event and the first remaining bound event share a timestamp)",
-            ))
+            self.steps.append(
+                step(
+                    "competing_risk_bound",
+                    "approximation",
+                    "strengthening",
+                    f"{what}: the counted codes are removed from the bound {terminal.event} (exact except when the "
+                    "first counted event and the first remaining bound event share a timestamp)",
+                )
+            )
         elif terminal.bound.right_inclusive:
-            self.steps.append(step(
-                "inclusive_event_end", "approximation", "strengthening",
-                f"{what}: events sharing the bound's timestamp are outside EveryQuery's open window",
-            ))
+            self.steps.append(
+                step(
+                    "inclusive_event_end",
+                    "approximation",
+                    "strengthening",
+                    f"{what}: events sharing the bound's timestamp are outside EveryQuery's open window",
+                )
+            )
         if not leaves:
             if not subtract:
-                self.steps.append(step(
-                    "unmatched_bound", "approximation", "weakening",
-                    f"{what}: bound {terminal.event} matches no code; the window runs to the end of the record",
-                ))
+                self.steps.append(
+                    step(
+                        "unmatched_bound",
+                        "approximation",
+                        "weakening",
+                        f"{what}: bound {terminal.event} matches no code; the window runs to the end of the record",
+                    )
+                )
             return END_CODE
         return self.single_node(frozenset(leaves), "bound", f"{what}: bound {terminal.event}")
 
@@ -211,10 +250,14 @@ class Planner:
         expr = predicate_expr(self.cfg, label_name)
         if expr.op == "and":
             groups = [self.expr_leaves(child) for child in expr.children]
-            self.steps.append(step(
-                "same_timestamp_and", "approximation", "weakening",
-                f"{label_name} is a same-timestamp conjunction; asked as every part occurring in the window",
-            ))
+            self.steps.append(
+                step(
+                    "same_timestamp_and",
+                    "approximation",
+                    "weakening",
+                    f"{label_name} is a same-timestamp conjunction; asked as every part occurring in the window",
+                )
+            )
         else:
             groups = [self.expr_leaves(expr)]
         label_leaves = frozenset().union(*groups)
@@ -226,20 +269,28 @@ class Planner:
             window = self.last_link_window(label_leaves)
         label_groups = tuple(self.vocab.cover(group) for group in groups)
         if any(len(group) > 1 for group in label_groups):
-            self.steps.append(step(
-                "noisy_or", "model_assumption", "unknown",
-                f"{label_name} covers several nodes {[list(g) for g in label_groups]}; their window probabilities are "
-                "combined as independent (noisy-OR)",
-            ))
+            self.steps.append(
+                step(
+                    "noisy_or",
+                    "model_assumption",
+                    "unknown",
+                    f"{label_name} covers several nodes {[list(g) for g in label_groups]}; their window probabilities are "
+                    "combined as independent (noisy-OR)",
+                )
+            )
         conditions, denominator = self.criteria(window, label_name, label_leaves)
         return Plan(window, label_groups, conditions, denominator, self.steps)
 
     def last_link_window(self, label_leaves: frozenset[str]) -> Window:
         target = last_link_target(self.cfg)
-        self.steps.append(step(
-            "last_link_target", "approximation", "unknown",
-            f"the label branch has no single EveryQuery window; asked as {target.describe()} from the prediction time",
-        ))
+        self.steps.append(
+            step(
+                "last_link_target",
+                "approximation",
+                "unknown",
+                f"the label branch has no single EveryQuery window; asked as {target.describe()} from the prediction time",
+            )
+        )
         if target.is_temporal:
             days = target.duration_days
             return Window(0.0, None, inclusive_days(days) if target.end_inclusive else days, None)
@@ -258,10 +309,12 @@ class Planner:
                 what = f"criterion {terminal.name}: {predicate} {constraint}"
                 mark = len(self.steps)
 
-                def drop(reason: str) -> None:
+                def drop(reason: str, mark: int = mark, what: str = what) -> None:
                     # Steps recorded while mapping a criterion that is then dropped describe nothing asked.
                     del self.steps[mark:]
-                    self.steps.append(step("dropped_criterion", "approximation", "unknown", f"{what}: {reason}"))
+                    self.steps.append(
+                        step("dropped_criterion", "approximation", "unknown", f"{what}: {reason}")
+                    )
 
                 target = classify_constraint(constraint)
                 if target is ConstraintTarget.NULL:
@@ -286,28 +339,42 @@ class Planner:
                 kind = "label_preserving" if exact else "approximation"
                 if target is ConstraintTarget.NEVER:
                     conditions += [Condition(window, node, False, what) for node in nodes]
-                    self.steps.append(step("condition_never", kind, direction, f"{what}: forced NO on {list(nodes)}"))
+                    self.steps.append(
+                        step("condition_never", kind, direction, f"{what}: forced NO on {list(nodes)}")
+                    )
                 elif len(nodes) == 1:
                     conditions.append(Condition(window, nodes[0], True, what))
-                    self.steps.append(step("condition_ever", kind, direction, f"{what}: forced YES on {nodes[0]}"))
+                    self.steps.append(
+                        step("condition_ever", kind, direction, f"{what}: forced YES on {nodes[0]}")
+                    )
                 # The label implies the criterion when every code it counts is one the criterion counts
                 # (a low-sodium bin is a sodium bin), or when aces-relaxations proves it by predicate name.
-                elif window == label_window and (label_leaves <= leaves or self.implies(label_name, predicate)):
+                elif window == label_window and (
+                    label_leaves <= leaves or self.implies(label_name, predicate)
+                ):
                     denominator = nodes
-                    self.steps.append(step(
-                        "ratio_rule", "label_preserving", direction,
-                        f"{what}: the label implies it, so P(label | {predicate}) = P(label) / P({predicate}) over {list(nodes)}",
-                    ))
+                    self.steps.append(
+                        step(
+                            "ratio_rule",
+                            "label_preserving",
+                            direction,
+                            f"{what}: the label implies it, so P(label | {predicate}) = P(label) / P({predicate}) over {list(nodes)}",
+                        )
+                    )
                 else:
                     drop(f"'ever' over several nodes {list(nodes)} cannot be a forced answer")
         conditions = list(dict.fromkeys(conditions))
         if len(conditions) > self.max_conditions:
             conditions.sort(key=lambda c: not (self.vocab.closure.get(c.node, frozenset()) & label_leaves))
             for dropped in conditions[self.max_conditions :]:
-                self.steps.append(step(
-                    "condition_budget", "approximation", "unknown",
-                    f"{dropped.source}: {dropped.node} dropped (at most {self.max_conditions} conditions)",
-                ))
+                self.steps.append(
+                    step(
+                        "condition_budget",
+                        "approximation",
+                        "unknown",
+                        f"{dropped.source}: {dropped.node} dropped (at most {self.max_conditions} conditions)",
+                    )
+                )
             conditions = conditions[: self.max_conditions]
         return tuple(conditions), denominator
 

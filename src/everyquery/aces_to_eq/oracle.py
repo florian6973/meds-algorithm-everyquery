@@ -29,9 +29,9 @@ class Timeline:
             for leaf in leaves:
                 nodes_of[leaf].append(node)
         self.times: dict[tuple[int, str], list[datetime]] = defaultdict(list)
-        for subject_id, time, code in events.filter(pl.col("time").is_not_null()).select(
-            "subject_id", "time", "code"
-        ).iter_rows():
+        for subject_id, time, code in (
+            events.filter(pl.col("time").is_not_null()).select("subject_id", "time", "code").iter_rows()
+        ):
             for node in nodes_of.get(code, ()):
                 self.times[(subject_id, node)].append(time)
         for times in self.times.values():
@@ -64,21 +64,27 @@ class Timeline:
         return bounds is not None and self.occurs(subject_id, node, *bounds)
 
 
-def oracle_answers(plan: Plan, events: pl.DataFrame, index: pl.DataFrame, vocab: EQVocabulary) -> pl.DataFrame:
+def oracle_answers(
+    plan: Plan, events: pl.DataFrame, index: pl.DataFrame, vocab: EQVocabulary
+) -> pl.DataFrame:
     """Per row: the plan's label (all groups occur) and whether every condition's forced answer is true."""
     timeline = Timeline(events, vocab)
     labels, conditions_hold, denominators = [], [], []
     for subject_id, t0 in index.select("subject_id", "prediction_time").iter_rows():
-        labels.append(all(
-            any(timeline.answer(subject_id, t0, plan.window, node) for node in group) for group in plan.label_groups
-        ))
+        labels.append(
+            all(
+                any(timeline.answer(subject_id, t0, plan.window, node) for node in group)
+                for group in plan.label_groups
+            )
+        )
         denominators.append(
             any(timeline.answer(subject_id, t0, plan.window, node) for node in plan.denominator)
-            if plan.denominator else None
+            if plan.denominator
+            else None
         )
-        conditions_hold.append(all(
-            timeline.answer(subject_id, t0, c.window, c.node) == c.answer for c in plan.conditions
-        ))
+        conditions_hold.append(
+            all(timeline.answer(subject_id, t0, c.window, c.node) == c.answer for c in plan.conditions)
+        )
     return index.with_columns(
         pl.Series("oracle_label", labels, dtype=pl.Boolean),
         pl.Series("oracle_denominator", denominators, dtype=pl.Boolean),

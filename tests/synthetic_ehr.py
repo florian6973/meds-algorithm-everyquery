@@ -61,7 +61,11 @@ def build_icu_dataset(
         metadata / "subject_splits.parquet"
     )
     pl.DataFrame(
-        {"code": [RISK_CODE, *SODIUM_CODES, POTASSIUM_CODE, HR_CODE, *BACKGROUND_CODES], "description": None, "parent_codes": None},
+        {
+            "code": [RISK_CODE, *SODIUM_CODES, POTASSIUM_CODE, HR_CODE, *BACKGROUND_CODES],
+            "description": None,
+            "parent_codes": None,
+        },
         schema={"code": pl.String, "description": pl.String, "parent_codes": pl.List(pl.String)},
     ).write_parquet(metadata / "codes.parquet")
     (metadata / "dataset.json").write_text(

@@ -187,8 +187,10 @@ tensorized cohort):
    A bin that straddles the threshold is excluded (`strengthening`) and reported with its edges, so a
    reader can see how much of the threshold fell inside a bin.
 3. The matched leaf set `S` is covered by ontology nodes: take every node whose closure is ⊆ `S`, and keep
-   the maximal ones. A regex family like `^ICU_DISCHARGE//.*` becomes the single node `ICU_DISCHARGE`.
-   Without an ontology, the cover is the leaves themselves.
+   the maximal ones. Among nodes with the same closure (`LAB//NA` and `LAB//NA//mEq/L` when sodium has one
+   unit), keep the most specific: it stays the predicate's own code if another unit is added later. A
+   regex family like `^ICU_DISCHARGE//.*` becomes the single node `ICU_DISCHARGE`. Without an ontology,
+   the cover is the leaves themselves.
 
 A derived predicate is expanded with `aces_relaxations.predicate_expr` into an `and`/`or` tree over plain
 predicates. `or` takes the union of the leaf sets. `and` (same timestamp in ACES) cannot be expressed; it
@@ -234,8 +236,12 @@ The alternatives:
 **Ratio rule.** Abnormal-lab tasks require *at least one sodium measurement* (`(1, None)`, an *ever* over
 three lab nodes) in the label window, and the label (a low sodium value) implies it. A disjunction cannot
 be forced, but because `L ⇒ S`, `P(L | S) = P(L ∧ S) / P(S) = P(L) / P(S)`. Decode estimates both terms on
-the same window (§6) and clips the result to `[0, 1]`. Implication is decided with
-`aces_relaxations.predicates.implication`. This identity is exact; its estimate inherits the OR
+the same window (§6) and clips the result to `[0, 1]`.
+
+Implication is decided at EveryQuery's leaf level: `L ⇒ S` when every leaf the label counts is one the
+criterion counts. A low-sodium bin is a sodium bin. `aces_relaxations.predicates.implication` is accepted
+as well, but it reasons by predicate name, and it cannot see that `abnormally_low_sodium_1` (code X with
+`value < 135`) implies `sodium_1` (code X). The identity is exact; its estimate inherits the OR
 aggregation's assumption.
 
 **Budget.** `K ≤ max_windows` (5) leaves at most 4 conditions. If there are more, keep first the conditions
@@ -259,8 +265,16 @@ denominator nodes `N_S` under the ratio rule, all with the same conditioning pre
 | ratio rule | `P(L) / P(S)`, clipped | `label_preserving`, `exact` identity |
 
 Rows EQ cannot score (subject dropped by EQ's preprocessing filters, or no history at `t₀`) still need a
-prediction (SPEC §5). They get the mean probability of the scored rows of the same task. The data-free
-fallback count is recorded in the manifest and in `relaxations.yaml`; it is never silent.
+prediction (SPEC §5). They get the mean probability of the scored rows of the same task. EveryQuery's
+loader crashes on a row with no history, so such rows are never written to the grid. The data-free
+fallback count is recorded in `coverage.json` and in `relaxations.yaml`; it is never silent.
+
+`EQ_predict_multitask` scores only the `tuning` and `held_out` splits. Rows of the `train` split are
+EveryQuery's pretraining data, and `infer` refuses them with a message to pass `splits`.
+
+**Evaluation pass-through.** meds-evaluation requires `boolean_value` in the predictions file, and MEDS-DEV
+hands it nothing else. So `predict` joins the index's labels by key *after* the probabilities are final
+and validated. This is the only place a label is read, and nothing computed depends on it.
 
 ## 7. Worked examples (MEDS-DEV, MIMIC-IV predicates)
 

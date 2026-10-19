@@ -32,7 +32,11 @@ def scorable_index(index: pl.DataFrame, meds_data_dir: Path) -> pl.DataFrame:
     """Add each row's ``split`` and whether EveryQuery can score it (a history exists at ``t₀``)."""
     firsts = []
     for split_dir in sorted(Path(meds_data_dir).iterdir()):
-        files = sorted(split_dir.rglob("*.parquet")) if split_dir.is_dir() and not split_dir.name.startswith(".") else []
+        files = (
+            sorted(split_dir.rglob("*.parquet"))
+            if split_dir.is_dir() and not split_dir.name.startswith(".")
+            else []
+        )
         if not files:
             continue
         frame = pl.scan_parquet(files).filter(pl.col("time").is_not_null())
@@ -65,9 +69,13 @@ def grid_rows(plan: Plan, rows: pl.DataFrame) -> pl.DataFrame:
         schema={"queries": pl.List(pl.String)},
     )
     grid = rows.select(KEYS).join(per_node, how="cross")
-    return grid.with_columns(
-        *(pl.lit(value, dtype=GRID_SCHEMA[name]).alias(name) for name, value in prefix.items())
-    ).select(list(GRID_SCHEMA)).cast(GRID_SCHEMA)
+    return (
+        grid.with_columns(
+            *(pl.lit(value, dtype=GRID_SCHEMA[name]).alias(name) for name, value in prefix.items())
+        )
+        .select(list(GRID_SCHEMA))
+        .cast(GRID_SCHEMA)
+    )
 
 
 def write_grid(plan: Plan, index: pl.DataFrame, grid_root: Path) -> list[str]:

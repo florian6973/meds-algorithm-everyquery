@@ -40,8 +40,10 @@ def data_dir(meds, tmp_path_factory) -> Path:
     from everyquery.__main__ import REPOSITORY
 
     out = tmp_path_factory.mktemp("preprocessed") / "data"
-    REPOSITORY.run("preprocess_data", {"external_meds_dir": str(meds), "output_data_dir": str(out),
-                                       **TINY["preprocess_data"]})
+    REPOSITORY.run(
+        "preprocess_data",
+        {"external_meds_dir": str(meds), "output_data_dir": str(out), **TINY["preprocess_data"]},
+    )
     return out
 
 
@@ -72,16 +74,22 @@ def test_rebase_preserves_every_label_on_the_original_cohort(task, raw_events, t
     after = aces_labels(rebased_file, raw_events)
     assert original.height > 20 and original["boolean_value"].n_unique() == 2
     joined = original.join(after, on=KEYS, how="left", suffix="_rebased")
-    assert joined["boolean_value_rebased"].null_count() == 0, "the rebased task must extract every original row"
+    assert joined["boolean_value_rebased"].null_count() == 0, (
+        "the rebased task must extract every original row"
+    )
     assert (joined["boolean_value"] == joined["boolean_value_rebased"]).all()
 
 
 def test_mortality_plan_is_the_design_worked_example(vocab, tmp_path):
     plan = encode_task(MORTALITY, DEFAULT_PREDICATES, vocab, tmp_path)
-    assert plan.window == Window(start_duration=1.0, start_event=None, duration=-1.0, bound_event="ICU_DISCHARGE")
+    assert plan.window == Window(
+        start_duration=1.0, start_event=None, duration=-1.0, bound_event="ICU_DISCHARGE"
+    )
     assert plan.label_groups == (("MEDS_DEATH",),)
     assert {(c.node, c.answer) for c in plan.conditions} == {
-        ("ICU_ADMISSION", False), ("ICU_DISCHARGE", False), ("MEDS_DEATH", False)
+        ("ICU_ADMISSION", False),
+        ("ICU_DISCHARGE", False),
+        ("MEDS_DEATH", False),
     }
     # (t0, t0 + 1d], inclusive end: the next float32 above one day
     assert [c.window.duration for c in plan.conditions] == pytest.approx([1.0] * 3)
@@ -100,7 +108,9 @@ def test_mortality_plan_agrees_with_aces_and_its_conditions_are_facts(vocab, raw
     assert (checked["oracle_label"] == checked["boolean_value"]).all()
 
 
-def test_hyponatremia_uses_the_ratio_rule_and_only_loses_straddling_positives(vocab, raw_events, eq_events, tmp_path):
+def test_hyponatremia_uses_the_ratio_rule_and_only_loses_straddling_positives(
+    vocab, raw_events, eq_events, tmp_path
+):
     plan = encode_task(HYPONATREMIA, DEFAULT_PREDICATES, vocab, tmp_path)
     assert plan.denominator == ("LAB//NA//mEq/L", "LAB//NA_POC//mEq/L")
     assert all(node.startswith(("LAB//NA//", "LAB//NA_POC//")) for node in plan.label_groups[0])
@@ -138,14 +148,21 @@ def test_a_label_matching_no_code_is_rejected(vocab, tmp_path):
 
 def test_grid_is_label_blind(vocab, tmp_path):
     plan = encode_task(MORTALITY, DEFAULT_PREDICATES, vocab, tmp_path)
-    index = pl.DataFrame({
-        "subject_id": [1, 2], "prediction_time": [datetime(2020, 1, 1), datetime(2020, 1, 2)],
-        "split": ["held_out", "held_out"], "scored": [True, True],
-    })
+    index = pl.DataFrame(
+        {
+            "subject_id": [1, 2],
+            "prediction_time": [datetime(2020, 1, 1), datetime(2020, 1, 2)],
+            "split": ["held_out", "held_out"],
+            "scored": [True, True],
+        }
+    )
     grid = grid_rows(plan, index)
     assert grid["answers"].list.last().not_().all(), "answers[-1] is a constant placeholder"
     assert grid["forced_answers"].list.last().is_null().all()
-    assert (grid["answers"].list.head(len(plan.conditions)) == grid["forced_answers"].list.head(len(plan.conditions))).all()
+    assert (
+        grid["answers"].list.head(len(plan.conditions))
+        == grid["forced_answers"].list.head(len(plan.conditions))
+    ).all()
     with_labels = index.with_columns(pl.Series("boolean_value", [True, False]))
     assert grid_rows(plan, with_labels).equals(grid), "no grid value may depend on a label"
     assert write_grid(plan, index, tmp_path / "grid") == ["held_out"]
@@ -154,10 +171,14 @@ def test_grid_is_label_blind(vocab, tmp_path):
 def test_decode_combines_nodes_applies_the_ratio_and_declares_fallback():
     plan = Plan(Window(), label_groups=(("A", "B"),), denominator=("S",))
     t = datetime(2020, 1, 1)
-    raw = pl.DataFrame({
-        "subject_id": [1, 1, 1], "prediction_time": [t, t, t], "target_code": ["A", "B", "S"],
-        "prob": [0.2, 0.5, 0.8],
-    })
+    raw = pl.DataFrame(
+        {
+            "subject_id": [1, 1, 1],
+            "prediction_time": [t, t, t],
+            "target_code": ["A", "B", "S"],
+            "prob": [0.2, 0.5, 0.8],
+        }
+    )
     index = pl.DataFrame({"subject_id": [1, 2], "prediction_time": [t, t], "scored": [True, False]})
     decoded = decode(plan, raw, index).sort("subject_id")
     expected = (1 - 0.8 * 0.5) / 0.8

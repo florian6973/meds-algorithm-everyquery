@@ -38,7 +38,9 @@ def decode(plan: Plan, raw: pl.DataFrame, index: pl.DataFrame) -> pl.DataFrame:
     out = out.with_columns(label.alias("_label"))
     if plan.denominator:
         out = out.join(_noisy_or(raw, plan.denominator, "_den"), on=KEYS, how="left")
-        ratio = pl.when(pl.col("_den") > 0).then(pl.col("_label") / pl.col("_den")).otherwise(pl.col("_label"))
+        ratio = (
+            pl.when(pl.col("_den") > 0).then(pl.col("_label") / pl.col("_den")).otherwise(pl.col("_label"))
+        )
         out = out.with_columns(ratio.clip(0.0, 1.0).alias("_label"))
     out = out.select(*KEYS, pl.col("_label").alias(PROBABILITY))
 
