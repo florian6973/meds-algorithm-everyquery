@@ -5,3 +5,4 @@ __pycache__/
 runs/*/logs/
 runs/*/artifacts/
 runs/*/checkpoints/
+.claude/

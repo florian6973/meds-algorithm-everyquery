@@ -3,11 +3,22 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "everyquery"
+# Not "everyquery": that normalizes to the same distribution name as the upstream "EveryQuery".
+name = "meds-model-everyquery"
 version = "0.1.0"
 description = "EveryQuery implemented against the minimal MEDS model contract."
-requires-python = ">=3.11"
-dependencies = ["pyyaml>=6"]
+requires-python = ">=3.12"  # aces-relaxations requires 3.12
+# Both upstreams are pinned to exact commits: EveryQuery's multitask pipeline is unreleased, and
+# aces-relaxations is pre-1.0 (its PR #18 already moved functions a sibling adapter imported).
+dependencies = [
+  "pyyaml>=6",
+  "polars>=1.35,<2",
+  "EveryQuery @ git+https://github.com/payalchandak/EveryQuery@13d7df8",
+  "aces-relaxations @ git+https://github.com/McDermottHealthAI/aces-relaxations@adf435787169047c6e0de662461b4c0d9932608e",
+]
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [project.optional-dependencies]
 test = ["pytest>=8", "polars>=1", "pyarrow>=15", "meds-evaluation"]
