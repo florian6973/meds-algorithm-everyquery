@@ -136,6 +136,8 @@
 | Suite/run | Exact command | Pass/skip counts | Coverage/result |
 |---|---|---|---|
 | Local | `uv run pytest -rs` | 16 passed, 2 skipped (`meds_dev` / `real_data` markers not selected) | all held-out keys covered; signal AUROC 0.713, control 0.488 |
+| Local, CPU only (`CUDA_VISIBLE_DEVICES= taskset -c 0-3`) | `uv run --locked pytest -rs` | 16 passed, 2 skipped, 29.5 min | same chain on 4 CPU cores; the two full pipelines take 872 s and 841 s |
+| GitHub Actions (ubuntu-latest, x86_64, no GPU, no secrets) | `uv sync --locked --extra test && uv run --locked pytest -rs` | see the "Model contract" workflow | aces-relaxations (private) installed from `vendor/` |
 | MEDS-DEV | `uv run pytest -m meds_dev -rs` | 1 passed | `mode=full` through MEDS-DEV @ 19a8aa3 (PR #330, `{task_criteria_path}`); predictions cover every held-out key |
 | MIMIC-IV demo | `uv run pytest -m real_data -rs` | not run (requires human approval) | — |
 | Full target dataset (name/revision: not selected) | not run | — | — |

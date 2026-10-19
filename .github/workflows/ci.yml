@@ -7,9 +7,19 @@ on:
 
 jobs:
   test:
+    # ubuntu-latest: x86_64, CPU only, no secrets. Private dependencies are vendored (vendor/PROVENANCE.md),
+    # so the locked environment installs without credentials. torch is PyPI's x86_64 build, which runs on
+    # CPU. The default suite runs the whole chain (preprocess_data -> pretrain -> predict) on a tiny
+    # synthetic cohort on CPU, including the zero-shot behavior test and its negative control.
+    # Not run here: `-m meds_dev` (provisions MEDS-DEV and a second model venv) and `-m real_data`
+    # (MIMIC-IV demo, needs human approval); run them locally (IMPLEMENTATION_REPORT.md).
     runs-on: ubuntu-latest
+    timeout-minutes: 90  # the default suite took 29.5 min on 4 CPU cores locally (two tiny pretrainings)
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --extra test
-      - run: uv run pytest -rs
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked --extra test
+      - run: uv run --locked pytest -rs --durations=10
