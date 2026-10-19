@@ -10,7 +10,7 @@ architecture.
 
 ## 2. Justify the model profile
 
-This repository selected the `zero_shot_materialized` model profile. Confirm that its commands match the source's actual
+This repository selected the `zero_shot_direct` model profile. Confirm that its commands match the source's actual
 training and prediction lifecycle. Record the justification in `IMPLEMENTATION_REPORT.md`; do not change
 graphs merely to avoid implementing a stage.
 
@@ -38,9 +38,13 @@ systems are all allowed.
 
 This profile receives the task itself (SPEC.md sections 2.4 and 3.1). The contract requires only the task
 argument, a label-blind index, the semantics digest, complete predictions, and `relaxations.yaml`. How
-the model gets from the task to predictions is its own. The recommended shape is an `aces-to-<model>`
-adapter built on [`aces-relaxations`](https://github.com/McDermottHealthAI/aces-relaxations), with three
-steps:
+the model gets from the task to predictions is its own.
+
+This profile is for models that **answer queries directly** (for example, MOTOR's time-to-event hazards or
+EveryQuery's code-in-window probabilities). If the model instead generates futures and evaluates the task
+on them, it belongs in `zero_shot_materialized`. The recommended shape is an `aces-to-<model>` adapter
+built on [`aces-relaxations`](https://github.com/McDermottHealthAI/aces-relaxations), with three steps,
+all inside `predict`:
 
 ```python
 from abc import ABC, abstractmethod
@@ -78,8 +82,7 @@ class ZeroShotTranslator(ABC):
 
    Record each step in the ledger as it is applied; do not hard-code the ledger. aces-relaxations is
    pre-1.0, so pin the exact version or commit in `requirements.txt`.
-2. **`infer`** runs the pretrained model on that query and writes its raw outputs. In
-   `zero_shot_materialized`, `encode` and `infer` together make up the `infer` command.
+2. **`infer`** runs the pretrained model on that query and writes its raw outputs.
 3. **`decode`** turns raw outputs into `predicted_boolean_probability` for every index key. Validate with
    `check_decoded`.
 
@@ -105,6 +108,9 @@ is model-specific and not part of this template. Its fixed pipeline maps onto th
 
 Record the model's whole query language in `IMPLEMENTATION_REPORT.md`, and which MEDS-DEV and benchmark
 tasks it can answer exactly, approximately, or not at all.
+
+Publish the query, the raw outputs, and `relaxations.yaml` inside the predictions artifact (for example in
+a `bundle/` subdirectory), so decode choices stay inspectable.
 
 ## 5. Complete operational interfaces
 

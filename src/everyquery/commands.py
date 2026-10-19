@@ -1,13 +1,14 @@
-"""EveryQuery under the zero_shot_materialized profile.
+"""EveryQuery under the zero_shot_direct profile: it answers task-derived queries directly.
 
 - ``preprocess_data``: ``EQ_process_data`` (MEDS-Transforms + MTD tensorization) and ``EQ_build_ontology``.
 - ``pretrain``: ``EQ_generate_multitask_sequences`` on train/tuning, then ``EQ_train`` of the conditional
   multitask model. Self-supervised: no task, no labels.
-- ``infer``: the task-conditioned step. The ACES task is planned as EveryQuery queries
-  (``everyquery.aces_to_eq``), the plan is written as a ``QuerySeqSchema`` grid over the label-blind index,
-  and ``EQ_predict_multitask`` scores it. Publishes the plan, grid, raw probabilities and ``relaxations.yaml``.
-- ``predict``: checks the inference artifact answers this task, decodes one probability per index row,
-  and only then attaches the index labels as ``boolean_value`` for meds-evaluation.
+- ``predict``: encode -> infer -> decode. The ACES task is planned as EveryQuery queries
+  (``everyquery.aces_to_eq``) and written as a ``QuerySeqSchema`` grid over the label-blind index;
+  ``EQ_predict_multitask`` scores it; the per-query probabilities are decoded into one probability per
+  index row. The plan, grid, raw probabilities and ``relaxations.yaml`` are published in ``bundle/`` next
+  to ``predictions.parquet``, so decoding choices stay inspectable. Only after that are the index labels
+  attached as ``boolean_value`` for meds-evaluation.
 
 See docs/TASK_TRANSLATOR.md for every translation decision.
 """
@@ -42,7 +43,6 @@ from .aces_to_eq import (
     PROBABILITY,
     QUERY_LANGUAGE,
     EQVocabulary,
-    Plan,
     decode,
     decoded_quantity,
     encode_task,
@@ -54,7 +54,6 @@ IS_STUB = False
 
 DATA_FORMAT = "everyquery-data/v1"
 PRETRAINED_FORMAT = "everyquery-pretrained/v1"
-INFERENCE_FORMAT = "everyquery-inference/v1"
 PREDICTIONS_FORMAT = "meds-evaluation-binary/v1"
 KEYS = ["subject_id", "prediction_time"]
 
@@ -266,49 +265,50 @@ class Pretrain(Command):
         return output
 
 
-class Infer(Command):
-    name = CommandName.infer
+class Predict(Command):
+    name = CommandName.predict
 
     def run(self, arguments):
         arguments = with_settings(arguments)
-        task = TaskSpec.from_arguments(arguments)  # before any work: no task, nothing to infer
+        task = TaskSpec.from_arguments(arguments)  # before any work: no task, nothing to predict
         _require(
-            arguments,
-            "input_data_dir",
-            "input_pretrained_model_dir",
-            "external_labels_dir",
-            "output_inference_subdir",
+            arguments, "input_data_dir", "input_pretrained_model_dir", "external_labels_dir", "output_predictions_dir"
         )
         data = Path(arguments["input_data_dir"]).resolve()
         pretrained = Path(arguments["input_pretrained_model_dir"]).resolve()
         _expect(data, ArtifactType.patients, DATA_FORMAT)
         _expect(pretrained, ArtifactType.pretrained_model, PRETRAINED_FORMAT)
-        output = data / arguments["output_inference_subdir"]
         run_dir = pretrained / "run"
         resolved = yaml.safe_load((run_dir / "resolved_config.yaml").read_text())
         max_conditions = int(resolved["lightning_module"]["model"]["max_windows"]) - 1
+        splits = _list(arguments.get("splits")) or None
+        output = Path(arguments["output_predictions_dir"]).resolve()
         with measured_artifact(
             output,
-            artifact_type=ArtifactType.inference.value,
+            artifact_type=ArtifactType.predictions.value,
             command=self.name.value,
-            producer="everyquery.commands.Infer",
-            payload_format=INFERENCE_FORMAT,
+            producer="everyquery.commands.Predict",
+            payload_format=PREDICTIONS_FORMAT,
             inputs={
                 "task": task.provenance(),
                 "input_data_dir": str(data),
                 "input_pretrained_model_dir": str(pretrained),
-                "external_labels_dir": str(arguments["external_labels_dir"]),
+                "splits": splits,
             },
             semantics_digest=task.semantics_digest(),
             external_predicates_file=arguments.get("external_predicates_file"),
             overwrite=bool(arguments.get("do_overwrite", False)),
         ) as staging:
-            splits = _list(arguments.get("splits")) or None
+            bundle = staging / "bundle"
+            # predictions.parquet must stay the artifact's only keyed parquet (the contract's key check and
+            # meds-evaluation scan the directory), so EveryQuery's parquet I/O happens in a scratch dir and
+            # the bundle keeps Arrow IPC copies.
+            scratch = staging / ".scratch"
             index = read_index(arguments["external_labels_dir"], splits)
+
+            # encode
             vocab = EQVocabulary.from_dirs(data / "cohort", data / "ontology")
-            plan = encode_task(
-                task.criteria_file, task.predicates_file, vocab, staging / "task", max_conditions
-            )
+            plan = encode_task(task.criteria_file, task.predicates_file, vocab, bundle / "task", max_conditions)
             flags = scorable_index(index, data / "intermediate" / "data")
             _check_splits(flags, splits)
             in_train = flags.filter(pl.col("split") == "train").height
@@ -317,15 +317,17 @@ class Infer(Command):
                     f"{in_train} requested rows belong to the train split, EveryQuery's pretraining data, which "
                     "EQ_predict_multitask refuses to score; pass splits=[tuning] or splits=[held_out]"
                 )
+
+            # infer
             raw_parts = []
-            for split in write_grid(plan, flags, staging / "grid"):
-                out = staging / "raw" / f"{split}.parquet"
+            for split in write_grid(plan, flags, scratch / "grid"):
+                out = scratch / "raw" / f"{split}.parquet"
                 out.parent.mkdir(parents=True, exist_ok=True)
                 _run(
                     [
                         _bin("EQ_predict_multitask"),
                         f"model_run_dir={run_dir}",
-                        f"tasks_dir={staging / 'grid'}",
+                        f"tasks_dir={scratch / 'grid'}",
                         f"output_parquet={out}",
                         f"split={split}",
                         f"device={_device(arguments)}",
@@ -348,20 +350,28 @@ class Infer(Command):
                     }
                 )
             )
-            raw.write_parquet(staging / "raw.parquet")
-            flags.write_parquet(staging / "index.parquet")
-            (staging / "plan.json").write_text(json.dumps(plan.to_dict(), indent=2))
+            raw.write_ipc(bundle / "raw.arrow")
+            flags.write_ipc(bundle / "index.arrow")
+            (bundle / "grid").mkdir(parents=True, exist_ok=True)
+            for grid_file in sorted((scratch / "grid").glob("*/0.parquet")):
+                pl.read_parquet(grid_file).write_ipc(bundle / "grid" / f"{grid_file.parent.name}.arrow")
+            shutil.rmtree(scratch)
+            (bundle / "plan.json").write_text(json.dumps(plan.to_dict(), indent=2))
+
+            # decode
+            decoded = decode(plan, raw, flags)
+            check_decoded(index, decoded)
             steps = list(plan.steps)
-            unscored = flags.filter(~pl.col("scored")).height
+            unscored = int((~decoded["eq_scored"]).sum())
             if unscored:
                 steps.append(
                     {
                         "name": "unscorable_rows",
                         "kind": "model_assumption",
                         "direction": "unknown",
-                        "detail": f"{unscored} of {flags.height} rows have no EveryQuery history at the prediction time "
-                        "(subject filtered by preprocessing, or no event at or before it) and get the mean scored "
-                        "probability",
+                        "detail": f"{unscored} of {decoded.height} rows have no EveryQuery history at the prediction "
+                        "time (subject filtered by preprocessing, or no event at or before it) and get the mean "
+                        "scored probability",
                     }
                 )
             RelaxationLedger(
@@ -369,54 +379,7 @@ class Infer(Command):
                 decoded_quantity=decoded_quantity(plan),
                 exact=all(s["direction"] == "exact" for s in steps),
                 steps=steps,
-            ).write(staging)
-        return output
-
-
-class Predict(Command):
-    name = CommandName.predict
-
-    def run(self, arguments):
-        arguments = with_settings(arguments)
-        task = TaskSpec.from_arguments(arguments)
-        _require(
-            arguments,
-            "input_data_dir",
-            "input_inference_subdir",
-            "external_labels_dir",
-            "output_predictions_dir",
-        )
-        inference = Path(arguments["input_data_dir"]).resolve() / arguments["input_inference_subdir"]
-        manifest = _expect(inference, ArtifactType.inference, INFERENCE_FORMAT)
-        if manifest["semantics_digest"] != task.semantics_digest():
-            raise ValueError(
-                f"{inference} answers task {manifest['semantics_digest']}, not {task.semantics_digest()}; "
-                "re-run infer for this task"
-            )
-        splits = _list(arguments.get("splits")) or None
-        output = Path(arguments["output_predictions_dir"]).resolve()
-        with measured_artifact(
-            output,
-            artifact_type=ArtifactType.predictions.value,
-            command=self.name.value,
-            producer="everyquery.commands.Predict",
-            payload_format=PREDICTIONS_FORMAT,
-            inputs={"task": task.provenance(), "inference": str(inference), "splits": splits},
-            semantics_digest=task.semantics_digest(),
-            external_predicates_file=arguments.get("external_predicates_file"),
-            overwrite=bool(arguments.get("do_overwrite", False)),
-        ) as staging:
-            index = read_index(arguments["external_labels_dir"], splits)
-            flags = pl.read_parquet(inference / "index.parquet")
-            requested = index.join(flags, on=KEYS, how="left")
-            _check_splits(requested.filter(pl.col("split").is_not_null()), splits)
-            if requested["scored"].null_count():
-                raise ValueError(
-                    f"{requested['scored'].null_count()} requested rows were not in the inference index"
-                )
-            plan = Plan.from_dict(json.loads((inference / "plan.json").read_text()))
-            decoded = decode(plan, pl.read_parquet(inference / "raw.parquet"), requested)
-            check_decoded(index, decoded)
+            ).write(bundle)
             predictions = decoded.select(
                 *KEYS,
                 (pl.col(PROBABILITY) >= 0.5).alias("predicted_boolean_value"),
@@ -426,13 +389,12 @@ class Predict(Command):
             # predictions file and requires the label in it (MEDS-DEV passes it nothing else).
             predictions = _attach_labels(predictions, arguments["external_labels_dir"], splits)
             predictions.write_parquet(staging / "predictions.parquet")
-            shutil.copy2(inference / "relaxations.yaml", staging / "relaxations.yaml")
             (staging / "coverage.json").write_text(
                 json.dumps(
                     {
                         "rows": decoded.height,
-                        "scored_by_everyquery": int(decoded["eq_scored"].sum()),
-                        "fallback": int((~decoded["eq_scored"]).sum()),
+                        "scored_by_everyquery": decoded.height - unscored,
+                        "fallback": unscored,
                     },
                     indent=2,
                 )
@@ -479,6 +441,5 @@ def _attach_labels(predictions: pl.DataFrame, labels_dir: str | Path, splits) ->
 COMMANDS = {
     CommandName.preprocess_data: PreprocessData,
     CommandName.pretrain: Pretrain,
-    CommandName.infer: Infer,
     CommandName.predict: Predict,
 }

@@ -1,5 +1,5 @@
 # This file is managed by Copier. Edit copier.yml or rerun Copier instead of editing it directly.
-_commit: 1c70b40
+_commit: a9b58dd
 _src_path: https://github.com/florian6973/MEDS_model_template.git
 author_email: ffp2106@cumc.columbia.edu
 author_name: Florent Pollet
@@ -7,5 +7,5 @@ implementation_source: https://github.com/payalchandak/EveryQuery @ 13d7df8
 model_description: EveryQuery implemented against the minimal MEDS model contract.
 model_name: EveryQuery
 model_slug: everyquery
-profile: zero_shot_materialized
+profile: zero_shot_direct
 uses_predicates: true

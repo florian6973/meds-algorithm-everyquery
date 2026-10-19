@@ -65,7 +65,7 @@ TINY = {
             "lightning_module.optimizer.lr=0.002",
         ],
     },
-    "infer": {},
+    "predict": {},
 }
 
 _CACHE: dict[tuple, "E2EResult"] = {}
@@ -87,7 +87,7 @@ def extract_labels(criteria: Path, predicates: Path, meds_dir: Path, labels_dir:
 
 
 def run_e2e(tmp_path, **inputs):
-    """Run the four commands in process; ``external_*`` inputs override the synthetic fixture.
+    """Run the three commands in process; ``external_*`` inputs override the synthetic fixture.
 
     Results are cached per input set for the session: pretraining is the slow part, and every caller
     only reads the artifacts.
@@ -134,32 +134,17 @@ def run_e2e(tmp_path, **inputs):
         },
     )
     REPOSITORY.run(
-        "infer",
-        {
-            "input_data_dir": str(data),
-            "input_pretrained_model_dir": str(pretrained),
-            "output_inference_subdir": "inference/materialized",
-            "splits": splits,
-            **task_args,
-            **TINY["infer"],
-        },
-    )
-    REPOSITORY.run(
         "predict",
         {
             "input_data_dir": str(data),
-            "input_inference_subdir": "inference/materialized",
+            "input_pretrained_model_dir": str(pretrained),
             "splits": splits,
             "output_predictions_dir": str(predictions),
             **task_args,
+            **TINY["predict"],
         },
     )
-    artifacts = {
-        "preprocess_data": data,
-        "pretrain": pretrained,
-        "infer": data / "inference" / "materialized",
-        "predict": predictions,
-    }
+    artifacts = {"preprocess_data": data, "pretrain": pretrained, "predict": predictions}
     result = E2EResult(artifacts=artifacts, labels_dir=labels, splits=splits, inputs=used)
     _CACHE[key] = result
     return result
@@ -173,7 +158,7 @@ def write_settings(tmp_path) -> dict[str, str]:
     for command, variable in (
         ("preprocess_data", "EQ_PREPROCESS_ARGS"),
         ("pretrain", "EQ_PRETRAIN_ARGS"),
-        ("infer", "EQ_INFER_ARGS"),
+        ("predict", "EQ_PREDICT_ARGS"),
     ):
         path = Path(tmp_path) / f"{command}.settings.yaml"
         path.write_text(yaml.safe_dump(TINY[command]))
@@ -183,7 +168,7 @@ def write_settings(tmp_path) -> dict[str, str]:
 
 def prepare_meds_dev_run(meds_dev, tmp_path):
     """``mode=full``: MEDS-DEV runs unsupervised train (preprocess + pretrain), then supervised predict
-    (infer + predict), threading ``model_initialization_dir``. The task reaches ``model.yaml`` as
+    (encode, EveryQuery inference, decode), threading ``model_initialization_dir``. The task reaches ``model.yaml`` as
     ``{task_criteria_path}`` (MEDS-DEV PR #330); test-scale settings through ``EQ_*_ARGS``."""
     from .synthetic_ehr import build_icu_dataset
 

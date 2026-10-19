@@ -2,7 +2,7 @@
 
 EveryQuery implemented against the minimal MEDS model contract.
 
-This repository implements the **`zero_shot_materialized`** model profile under version 2 of the minimal MEDS model
+This repository implements the **`zero_shot_direct`** model profile under version 2 of the minimal MEDS model
 contract. The contract standardizes MEDS input, command meanings and arguments, artifact envelopes,
 final predictions, measurements, MEDS-DEV packaging, and operational interfaces. The model owns every
 computational choice and every intermediate payload.
@@ -10,7 +10,7 @@ computational choice and every intermediate payload.
 ## Model profile commands
 
 ```text
-preprocess_data -> pretrain -> infer -> predict
+preprocess_data -> pretrain -> predict
 ```
 
 ```bash

@@ -19,7 +19,7 @@ def test_end_to_end(tmp_path: Path):
 
     result = run_e2e(tmp_path)
     artifacts = result.artifacts
-    assert list(artifacts) == [command.value for command in MODEL_PROFILES["zero_shot_materialized"]]
+    assert list(artifacts) == [command.value for command in MODEL_PROFILES["zero_shot_direct"]]
     for command, directory in artifacts.items():
         manifest = read_manifest(directory)
         assert manifest["command"]["name"] == command
@@ -35,7 +35,7 @@ def test_end_to_end(tmp_path: Path):
 
 
 def _task_artifacts(result):
-    return {command.value: result.artifacts[command.value] for command in ZERO_SHOT_TASK_COMMANDS["zero_shot_materialized"]}
+    return {command.value: result.artifacts[command.value] for command in ZERO_SHOT_TASK_COMMANDS["zero_shot_direct"]}
 
 
 def test_zero_shot_artifacts_name_their_task_and_relaxations(tmp_path: Path):

@@ -85,17 +85,37 @@ index ────┘                                  │                      
                                              └──────────────── relaxations.yaml ───────────────────┘
 ```
 
-Profile: **`zero_shot_materialized`**.
+Profile: **`zero_shot_direct`** (`preprocess_data`, `pretrain`, `predict`).
 
-- `infer` = encode + EQ inference. It publishes the plan (`plan.json`), the grid
-  (`grid/eval/{split}/*.parquet`), EQ's raw per-query probabilities, and `relaxations.yaml`. This is
-  the GPU step and is task-conditioned, so its manifest carries the task's `semantics_digest`.
-- `predict` = decode. It checks the digest, aggregates per index row, and writes `predictions.parquet`
-  on CPU.
+The two zero-shot profiles differ in how the model answers (SPEC §3.1):
 
-`zero_shot_direct` would also work. The materialized split is preferred because the raw per-query
-probabilities are the expensive, inspectable intermediate. Decoding choices (§6) can then be re-run
-without the GPU.
+- A **direct** model answers a query derived from the task, and returns a probability, hazard or score
+  per query. EveryQuery answers "does code *c* occur in window *W*, given these answers about earlier
+  windows?", and MOTOR answers time-to-event queries. Their inference needs the task, because the task
+  decides which queries to ask.
+- A **materialized** model generates possible futures, e.g. an autoregressive EHR generator. Its
+  `infer` is task-independent and can be reused across tasks, and `predict` applies the task to the
+  generated futures, for example by running ACES over each trajectory.
+
+EveryQuery is direct. So `predict` does encode → `EQ_predict_multitask` → decode in one command. It
+publishes the intermediates next to `predictions.parquet` so that decoding choices (§6) stay inspectable:
+
+```
+predictions/
+├── predictions.parquet, coverage.json, manifest.yaml
+└── bundle/
+    ├── task/rebased_task.yaml   the task after the §4.1 pre-pass
+    ├── plan.json                windows, conditions, scored nodes, ledger steps
+    ├── grid/{split}.arrow       the QuerySeqSchema grid given to EveryQuery
+    ├── raw.arrow                EveryQuery's probability per (row, scored node)
+    ├── index.arrow              each row's split and whether EveryQuery could score it
+    └── relaxations.yaml
+```
+
+The bundle's tables are Arrow IPC (`polars.read_ipc`), not parquet. `predictions.parquet` must be the
+artifact's only keyed parquet, because the contract's key check and meds-evaluation scan the directory.
+
+The artifact carries the task's `semantics_digest`, as every task-conditioned artifact does.
 
 ## 4. Mapping the label branch to one EQ window
 
@@ -112,11 +132,15 @@ trigger
     └── (next discharge_or_death) target.end; **Label: Presence of death**
 ```
 
-aces-relaxations rejects this ("not guaranteeably future-only": the prediction node is not an ancestor
-of the label window). In `hyponatremia/first_24h` the same shape (`no_discharge = (trigger, trigger+48h]`)
-passes, but `normalize` silently drops the window as pre-prediction-time cohort selection. On extracted
-rows that is label-preserving, but its future half — *no discharge or death in the next 24h* — is
-information the model does not have from the history.
+aces-relaxations (`main`) rejects this: `is_future_only` is false because the `gap` window, rooted at the
+trigger, straddles the prediction time. The prediction node is therefore not an ancestor of the label
+window. Without the pre-pass below, `encode` raises `UnposableTask` on the MEDS-DEV demo task.
+
+All 7 MEDS-DEV `abnormal_lab/*/first_24h` tasks are future-only, and `last_link_target` is exact on them.
+But they share the same shape (`no_discharge = (trigger, trigger + 48h]`), and `normalize` silently drops
+that window as pre-prediction-time cohort selection. On extracted rows this preserves the label, but the
+window's future half — *no hospital admission, discharge or death in the next 24h* — is information the
+model does not have from the history. Dropped, it would be a lost condition; the pre-pass keeps it.
 
 `rebase_on_prediction_time` rewrites the raw config before `normalize`. Its precondition: the prediction
 time is `trigger + Δ` through a single temporal window (MEDS-DEV's `input: end: trigger + 24h,
@@ -134,7 +158,9 @@ On every row the original config extracts, the rewritten config gives the same l
 selection changes, and the cohort is fixed upstream. The test suite checks this against ACES itself
 (`extract` vs `extract_at`). The pass is model-independent and should be upstreamed to aces-relaxations;
 it lives here only until then. Windows that do not meet the precondition are left as they are, and
-`normalize` then decides.
+`normalize` then decides. In that case a trigger-rooted window that `normalize` drops still has a future
+half the model was not told about. Recovering it is the pass's job, so the ledger lists every window the
+pass rewrote (`rebase_on_prediction_time`), with the constraints it could not keep.
 
 ### 4.2 Label branch → `(start, end)`
 
@@ -270,7 +296,7 @@ loader crashes on a row with no history, so such rows are never written to the g
 fallback count is recorded in `coverage.json` and in `relaxations.yaml`; it is never silent.
 
 `EQ_predict_multitask` scores only the `tuning` and `held_out` splits. Rows of the `train` split are
-EveryQuery's pretraining data, and `infer` refuses them with a message to pass `splits`.
+EveryQuery's pretraining data, and `predict` refuses them with a message to pass `splits`.
 
 **Evaluation pass-through.** meds-evaluation requires `boolean_value` in the predictions file, and MEDS-DEV
 hands it nothing else. So `predict` joins the index's labels by key *after* the probabilities are final
@@ -329,7 +355,7 @@ criteria:      no_discharge: start + 1 day (hospital_admission: (None, 0), disch
   and unmatched labels raise.
 - **Label blindness.** No grid value depends on data after `t₀`, and the grid's `answers[-1]` is a constant
   placeholder.
-- **End to end.** A tiny EQ is pretrained on a synthetic dataset; `infer` and `predict` cover every index
+- **End to end.** A tiny EQ is pretrained on a synthetic dataset; `predict` covers every index
   key.
 
 ## 9. Roadmap (not in v1)

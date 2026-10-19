@@ -38,6 +38,6 @@ def test_slurm_dry_run_is_non_mutating():
     )
     after = {p.relative_to(ROOT) for p in ROOT.rglob("*")}
     assert before == after
-    for command in MODEL_PROFILES["zero_shot_materialized"]:
+    for command in MODEL_PROFILES["zero_shot_direct"]:
         assert command.value in result.stdout
     assert "sbatch" in result.stdout

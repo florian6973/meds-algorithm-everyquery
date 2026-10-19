@@ -9,12 +9,14 @@
 
 ## Model profile choice
 
-- Selected model profile: `zero_shot_materialized`
+- Selected model profile: `zero_shot_direct`
 - Justification: EveryQuery is pretrained self-supervised (`EQ_generate_multitask_sequences` +
-  `EQ_train`) and is never trained on a task's labels, so it is zero-shot. Its inference
-  (`EQ_predict_multitask`) is the expensive, GPU-bound, task-conditioned step and produces per-query
-  probabilities that are worth keeping: decoding choices (how several codes combine, the ratio rule) can
-  be revisited without the GPU. So `infer` runs translation and inference, and `predict` only decodes
+  `EQ_train`) and is never trained on a task's labels, so it is zero-shot. It answers task-derived queries
+  directly ("does code *c* occur in window *W*, given these answers about earlier windows?"); it does not
+  generate futures. So it is `zero_shot_direct`, not `zero_shot_materialized`, which is for models that
+  materialize futures with a task-independent `infer` (SPEC §3.1). `predict` runs encode →
+  `EQ_predict_multitask` → decode. The per-query probabilities are the expensive, inspectable
+  intermediate, so they are published under `bundle/` with the plan, grid and ledger
   (docs/TASK_TRANSLATOR.md §3).
 
 ## Source-element ledger
@@ -25,7 +27,7 @@
 | `EQ_build_ontology` | ported | `PreprocessData` (decay 0.5, `subtree_suffix=ANY`) | Built in `preprocess_data`, not `pretrain`: it is a function of the vocabulary only, and EveryQuery records its absolute path, which must be the published data artifact |
 | `EQ_generate_multitask_sequences` (train, tuning) | ported | `Pretrain` | Every sampler knob passes through (`SAMPLER_KEYS`); production uses EveryQuery's defaults. Sequences are deleted after training unless `keep_sequences=true` (prediction never reads them) |
 | `EQ_train --config-name=conditional_multitask_ar_config` | ported | `Pretrain` | Default config is upstream's production one; tests use upstream's `_demo_train_conditional_multitask_ar` with the overrides in `tests/e2e.py:TINY` |
-| `EQ_predict_multitask` | ported | `Infer` | Called once per requested split with the translator's grid. Only `tuning` / `held_out` can be scored (upstream refuses `train`) |
+| `EQ_predict_multitask` | ported | `Predict` | Called once per requested split with the translator's grid. Only `tuning` / `held_out` can be scored (upstream refuses `train`) |
 | `EQ_generate_evaluation_query_sequences` | omitted | — | It labels every grid row from the future of the data; a zero-shot grid must not, so the translator writes the grid itself (docs/TASK_TRANSLATOR.md §2) |
 | `predict/external_tasks/aces_to_eq.py` | omitted | — | It copies ACES labels onto EveryQuery rows; it does not translate the task |
 | `predict/external_tasks/process_composite.py` (or/max/sum aggregation) | adapted | `aces_to_eq/decode.py` | Noisy-OR over a label's nodes, recorded as a `model_assumption` step |
@@ -95,8 +97,7 @@
 |---|---|---|---|
 | preprocess_data | `everyquery-data/v1`: `intermediate/` (filtered, binned MEDS), `cohort/` (tensorized), `ontology/` | — | MEDS dir, filter thresholds, fit scope (train split), predicates digest |
 | pretrain | `everyquery-pretrained/v1`: `run/` (checkpoints, resolved config), `pretrain.json` | data artifact type and format | sampler settings, train config and overrides |
-| infer | `everyquery-inference/v1`: `plan.json`, `task/rebased_task.yaml`, `grid/`, `raw.parquet`, `index.parquet`, `relaxations.yaml` | data and pretrained artifact type and format | task provenance and `semantics_digest`, labels dir (keys only) |
-| predict | `meds-evaluation-binary/v1`: `predictions.parquet`, `relaxations.yaml`, `coverage.json` | inference artifact type, format, and `semantics_digest` equal to the task's | task provenance and `semantics_digest`, splits |
+| predict | `meds-evaluation-binary/v1`: `predictions.parquet`, `coverage.json`, `bundle/` (`plan.json`, `task/rebased_task.yaml`, `grid/*.arrow`, `raw.arrow`, `index.arrow`, `relaxations.yaml`) | data and pretrained artifact type and format | task provenance and `semantics_digest`, splits |
 
 ## Scientific deviations
 
@@ -123,15 +124,19 @@
   row is scored by EveryQuery, not by the fallback (asserted).
 - Example generator used or adaptation made: replaced. `tests/signal.py`'s label-only cohort has no
   future to pretrain on, and no ACES task to translate.
-- Positive-control result: see the local suite row below.
+- Positive-control result: held-out AUROC 0.713 (145 rows, 54 positive), every row scored by EveryQuery. Three repeated pretrainings on identical data gave 0.701–0.730.
 - Negative-control result: in the control cohort death is drawn independently of everything recorded,
-  so nothing in the history can rank it. The test requires the control's AUROC to be at most 0.62 and
-  at least 0.1 below the signal's.
+  so nothing in the history can rank it: AUROC 0.488 (139 rows, 42 positive). The test requires the control's
+  AUROC to be at most 0.62 and at least 0.1 below the signal's.
+- Test-scale training: the upstream demo config validates on 2 batches after every training batch and
+  keeps the best of those noisy losses. That once selected an unlearned early checkpoint (AUROC 0.43 on a
+  run otherwise identical to a 0.72 one). The tests validate the whole tuning split once per epoch
+  instead (`tests/e2e.py:TINY`).
 
 | Suite/run | Exact command | Pass/skip counts | Coverage/result |
 |---|---|---|---|
-| Local | `uv run pytest -rs` | pending | pending |
-| MEDS-DEV | `uv run pytest -m meds_dev -rs` | pending | pending |
+| Local | `uv run pytest -rs` | 16 passed, 2 skipped (`meds_dev` / `real_data` markers not selected) | all held-out keys covered; signal AUROC 0.713, control 0.488 |
+| MEDS-DEV | `uv run pytest -m meds_dev -rs` | 1 passed | `mode=full` through MEDS-DEV @ 19a8aa3 (PR #330, `{task_criteria_path}`); predictions cover every held-out key |
 | MIMIC-IV demo | `uv run pytest -m real_data -rs` | not run (requires human approval) | — |
 | Full target dataset (name/revision: not selected) | not run | — | — |
 
@@ -139,14 +144,16 @@
 
 | Gate | Evidence reviewed | Reviewer/approval | Date or reference |
 |---|---|---|---|
-| Before MIMIC-IV demo | Source fidelity, local/MEDS-DEV results, predicates, demo plan | pending human review | — |
+| Before MIMIC-IV demo | Source fidelity, local/MEDS-DEV results, predicates, demo plan | awaiting human review | — |
 | Before full target dataset | Demo result, target-dataset/task/predicate compatibility, access, full-run resources | not reached | — |
 
 ## Resource measurements
 
 | Environment/command | Wall seconds | Peak tree PSS bytes | Peak tree RSS bytes | GPU bytes |
 |---|---:|---:|---:|---:|
-| pending | | | | |
+| preprocess_data, synthetic cohort (540 subjects), GB10 | 15.5 | 1,684,441,088 | 2,513,260,544 | not measured |
+| pretrain, `tests/e2e.py:TINY` (6000 sequences, 5 epochs) | 62.6 | 3,151,422,464 | 3,748,282,368 | not measured |
+| predict, in-ICU mortality, 145 held-out rows | 5.6 | 2,597,352,448 | 3,284,361,216 | not measured |
 
 ## Environment and provenance
 
@@ -162,6 +169,22 @@
 - Structured-result branch/PR: not reached.
 - Dependency/platform/hardware summary: Python 3.12, torch 2.14.1+cu130, NVIDIA GB10 (aarch64), `uv.lock`.
 
+## Template inconsistencies found (template @ a9b58dd, worked around here)
+
+- The rendered `model.yaml` publishes `predict` into `{output_dir}`. The atomic artifact replace deletes
+  MEDS-DEV's `cmd.sh` / `.done` there, so this repository uses `{output_dir}/predictions`.
+- The rendered `tests/test_operations.py` dry run fails unless `MEDS_ROOT` / `LABELS_DIR` /
+  `TASK_CRITERIA_FILE` are set and `meds-model` is on `PATH`; this repository sets both in the test.
+- The template CLI parses values as JSON, so MEDS-DEV's `splits=[{split}]` arrives as the string
+  `"[held_out]"`. `read_index` then matches no split and **silently falls back to every labels file**,
+  train included. This repository parses Hydra-style lists and refuses rows outside the requested splits.
+- The contract's key check (`assert_prediction_keys`) reads every parquet under the predictions
+  directory, so a predictions artifact can hold only one keyed parquet. That is why `bundle/` uses Arrow
+  IPC.
+- SPEC §2.4 says zero-shot commands read only key columns, but meds-evaluation requires `boolean_value`
+  in the predictions file and MEDS-DEV passes nothing else. The spec should allow an explicit
+  evaluation pass-through after prediction, which is what `predict` does here.
+
 ## Known limitations
 
 - Value thresholds that fall inside a decile bin lose that bin (`strengthening`). How much depends on the
@@ -171,6 +194,6 @@
 - Chains with more than one event hop fall back to `last_link_target` (stationarity, `unknown`).
 - At most `max_windows − 1` conditions (4 with upstream's config); the rest are dropped and recorded.
 - EveryQuery records the absolute paths of the data artifact at training time, so `data/` must not move
-  between `pretrain` and `infer`. MEDS-DEV's `model_initialization_dir` threading satisfies this.
+  between `pretrain` and `predict`. MEDS-DEV's `model_initialization_dir` threading satisfies this.
 - The rebase pass and the competing-risk bound rule are model-independent and belong in
   aces-relaxations.

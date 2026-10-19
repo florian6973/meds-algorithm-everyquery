@@ -7,7 +7,7 @@ from meds_model_contract import ModelRepository
 
 from .commands import COMMANDS
 
-REPOSITORY = ModelRepository("zero_shot_materialized", COMMANDS)
+REPOSITORY = ModelRepository("zero_shot_direct", COMMANDS)
 
 
 def _value(text: str):
