@@ -118,6 +118,17 @@ Finalize `model.yaml`, `requirements.txt`, `tests/e2e.py`, and `slurm/config.sh`
 real model profile. The MEDS-DEV adapter supplies its isolated invocation. The MIMIC adapter locates/builds the demo
 and the pinned `mortality/in_icu/first_24h` task through MEDS-DEV and reuses its predicates.
 
+`tests/test_end_to_end.py` also checks label leakage and transductive fitting on the same run, so the
+local adapter must:
+
+- return the exact `predict` arguments it used (`E2EResult.predict_arguments`). `predict` is rerun on an
+  index with no label column and must still cover every key, so make `predict` work on unlabelled data.
+  `attach_ground_truth` already does.
+- apply `tests.signal.add_split_canaries` to its MEDS fixture before running the commands, and return the
+  canaries (`E2EResult.canaries`).
+- implement `fitted_codes`: every code the model fitted a population statistic for (vocabulary, frequency
+  table, selected features, bins), read from its artifacts. No canary may appear there.
+
 Complete `tests/test_primary_behavior.py`; its initial failure is intentional. The template provides the
 small `tests.signal.build_signal_dataset` example, in which one code alone predicts a binary label while
 history length and signal position do not leak the label. Use it unchanged, adapt its codes, or replace it
@@ -154,14 +165,18 @@ Advance in this order. Each automated stage must pass before the next one starts
 6. **Commit and synchronize:** before submitting cluster jobs, commit the implementation, configuration,
    and report-so-far; push the commit to GitHub; and record its immutable commit SHA. The cluster must run
    that SHA from a clean checkout. The external task bundle is not committed.
-7. **Full target-dataset run:** run the approved ten-task registry for the selected dataset from
-   [meds-task-selection](https://github.com/florian6973/meds-task-selection) on the authorized full dataset,
-   normally through the SLURM interface. The cluster receives a shared `work/` task bundle containing
-   `tasks.yaml` and the generated per-task inputs/labels for that dataset. If a compatible bundle is not
-   available, report that blocker before launching. Pass its path explicitly in configuration; do not
-   copy it into the model repository. Record the task-selection commit, `tasks.yaml` SHA-256, task bundle
-   identifier/path, dataset name/revision, predicate provenance, model commit, exact command/configuration,
-   job IDs, and structured run evidence. Every model comparison on the same dataset must use the same
+7. **Full target-dataset run:** run the approved shared task bundle for the selected dataset on the
+   authorized full dataset, normally through the SLURM interface. The bundle is built once upstream, for
+   every model alike. Its tasks are either clinical tasks defined and extracted with
+   [ACES](https://eventstreamaces.readthedocs.io/), or randomly sampled code-by-horizon tasks (generated with
+   [meds-random-task-sampler](https://github.com/florian6973/meds-random-task-sampler) and selected with
+   [meds-task-selection](https://github.com/florian6973/meds-task-selection)). It contains each
+   task's definition and its per-task index/labels; zero-shot models also need each task's ACES criteria.
+   If a compatible bundle is not available, report that blocker before launching. Pass its path
+   explicitly in configuration; do not copy it into the model repository. Record the commit of the tool
+   that built the bundle, a digest of its task definitions, the bundle identifier/path, dataset
+   name/revision, predicate provenance, model commit, exact command/configuration, job IDs, and structured
+   run evidence. Every model comparison on the same dataset must use the same
    reviewed bundle. Do not treat the demo result as a scientific result.
 8. **Final report and result synchronization:** add per-task and aggregate full-data cohort/output counts,
    measurements, scientific results, deviations, failures, and limitations. Run `scripts/github-sync.sh
@@ -186,5 +201,5 @@ respective `abnormal_lab/.../first_24h` task paths. They are optional task-cover
 gates. Add one only when it is relevant to the model and its task definition resolves cleanly against the
 current MEDS-DEV MIMIC predicates and produces a non-degenerate demo cohort. Record the exact task revision
 rather than copying its dataset knowledge into this repository. These demo tasks are independent of the
-ten-task full-data benchmark: the demo validates execution and scale transition, while the frozen
-full-data task bundle supports consistent model evaluation.
+full-data task bundle: the demo validates execution and scale transition, while the frozen full-data
+bundle supports consistent model evaluation.

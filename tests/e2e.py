@@ -17,6 +17,11 @@ class E2EResult:
     # The external inputs passed to the commands. Zero-shot profiles MUST include external_task_criteria_file
     # (and external_predicates_file when used) so tests can check which task each artifact answers.
     inputs: Mapping[str, Any] = field(default_factory=dict)
+    # The exact arguments the run passed to `predict`. The label-blindness check reruns `predict` with them
+    # on an index whose label columns are removed.
+    predict_arguments: Mapping[str, Any] | None = None
+    # The codes `tests.signal.add_split_canaries` placed in tuning and held-out subjects of the fixture.
+    canaries: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -97,13 +102,19 @@ def run_e2e(tmp_path, **inputs):
         return _CACHE[key]
     from everyquery.__main__ import REPOSITORY
 
+    from .signal import add_split_canaries
     from .synthetic_ehr import build_icu_dataset
 
     tmp_path = Path(tmp_path)
     signal = inputs.pop("synthetic_signal", True)
+    canaries: dict[str, str] = {}
     criteria = Path(inputs.get("external_task_criteria_file", DEFAULT_TASK))
     predicates = Path(inputs.get("external_predicates_file", DEFAULT_PREDICATES))
-    meds = Path(inputs.get("external_meds_dir") or build_icu_dataset(tmp_path / "meds", signal=signal))
+    if inputs.get("external_meds_dir"):
+        meds = Path(inputs["external_meds_dir"])  # never modified: it may be shared (the MIMIC-IV demo)
+    else:
+        meds = build_icu_dataset(tmp_path / "meds", signal=signal)
+        canaries = add_split_canaries(meds)
     labels = Path(
         inputs.get("external_labels_dir") or extract_labels(criteria, predicates, meds, tmp_path / "labels")
     )
@@ -133,19 +144,24 @@ def run_e2e(tmp_path, **inputs):
             **TINY["pretrain"],
         },
     )
-    REPOSITORY.run(
-        "predict",
-        {
-            "input_data_dir": str(data),
-            "input_pretrained_model_dir": str(pretrained),
-            "splits": splits,
-            "output_predictions_dir": str(predictions),
-            **task_args,
-            **TINY["predict"],
-        },
-    )
+    predict_arguments = {
+        "input_data_dir": str(data),
+        "input_pretrained_model_dir": str(pretrained),
+        "splits": splits,
+        "output_predictions_dir": str(predictions),
+        **task_args,
+        **TINY["predict"],
+    }
+    REPOSITORY.run("predict", predict_arguments)
     artifacts = {"preprocess_data": data, "pretrain": pretrained, "predict": predictions}
-    result = E2EResult(artifacts=artifacts, labels_dir=labels, splits=splits, inputs=used)
+    result = E2EResult(
+        artifacts=artifacts,
+        labels_dir=labels,
+        splits=splits,
+        inputs=used,
+        predict_arguments=predict_arguments,
+        canaries=canaries,
+    )
     _CACHE[key] = result
     return result
 
@@ -164,6 +180,32 @@ def write_settings(tmp_path) -> dict[str, str]:
         path.write_text(yaml.safe_dump(TINY[command]))
         env[variable] = f"settings_file={path}"
     return env
+
+
+def fitted_codes(artifacts: Mapping[str, Path]) -> set[str]:
+    """Every code EveryQuery fitted a statistic for, read from the preprocess_data artifact.
+
+    - ``cohort/metadata/codes.parquet``: the tensorized vocabulary (after the frequency filter) and the
+      value-bin codes;
+    - ``intermediate/metadata/codes.parquet``: MEDS-Transforms' code counts and quantile metadata;
+    - ``ontology/ontology_vocab.parquet``: leaves plus the ontology nodes built from them.
+
+    A canary from a tuning or held-out subject must appear in none of them (SPEC section 2.1).
+    """
+    import polars as pl
+
+    data = Path(artifacts["preprocess_data"])
+    codes: set[str] = set()
+    for path, column in (
+        (data / "cohort" / "metadata" / "codes.parquet", "code"),
+        (data / "intermediate" / "metadata" / "codes.parquet", "code"),
+        (data / "ontology" / "ontology_vocab.parquet", "node_name"),
+    ):
+        if path.is_file():
+            codes |= set(pl.read_parquet(path, columns=[column])[column].drop_nulls().to_list())
+    # The value-binned leaves carry the fitted bin edges in their names; their base codes are fitted too.
+    codes |= {code.split("//value_[", 1)[0] for code in codes}
+    return codes
 
 
 def prepare_meds_dev_run(meds_dev, tmp_path):

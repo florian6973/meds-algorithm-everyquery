@@ -34,6 +34,7 @@ from meds_model_contract import (
     RelaxationLedger,
     TaskSpec,
     check_decoded,
+    digest_config,
     measured_artifact,
     read_index,
     read_manifest,
@@ -174,6 +175,7 @@ class PreprocessData(Command):
                 "fit_scope": "train split (MEDS-Transforms aggregate_code_metadata default)",
             },
             external_predicates_file=arguments.get("external_predicates_file"),
+            config_digest=digest_config(dict(arguments)),
             overwrite=bool(arguments.get("do_overwrite", False)),
         ) as staging:
             _run(
@@ -224,6 +226,7 @@ class Pretrain(Command):
                 "train_config": train_config,
                 "train_overrides": train_overrides,
             },
+            config_digest=digest_config(dict(arguments)),
             overwrite=bool(arguments.get("do_overwrite", False)),
         ) as staging:
             # EQ_train records the cohort and ontology paths in its resolved config; both point at the
@@ -297,6 +300,7 @@ class Predict(Command):
             },
             semantics_digest=task.semantics_digest(),
             external_predicates_file=arguments.get("external_predicates_file"),
+            config_digest=digest_config(dict(arguments)),
             overwrite=bool(arguments.get("do_overwrite", False)),
         ) as staging:
             bundle = staging / "bundle"

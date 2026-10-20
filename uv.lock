@@ -805,6 +805,15 @@ wheels = [
 ]
 
 [[package]]
+name = "loguru"
+version = "0.7.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3a/05/a1dae3dffd1116099471c643b8924f5aa6524411dc6c63fdae648c4f1aca/loguru-0.7.3.tar.gz", hash = "sha256:19480589e77d47b8d85b2c827ad95d49bf31b0dcde16593892eb51dd18706eb6", size = 63559, upload-time = "2024-12-06T11:20:56.608Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/29/0348de65b8cc732daa3e33e67806420b2ae89bdce2b04af740289c5c6c8c/loguru-0.7.3-py3-none-any.whl", hash = "sha256:31a33c10c8e1e10422bfd431aeb5d351c7cf7fa671e3c4df004162264b28220c", size = 61595, upload-time = "2024-12-06T11:20:54.538Z" },
+]
+
+[[package]]
 name = "markupsafe"
 version = "3.0.4"
 source = { registry = "https://pypi.org/simple" }
@@ -873,20 +882,19 @@ wheels = [
 
 [[package]]
 name = "meds-evaluation"
-version = "0.0.6"
+version = "0.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "flexible-schema" },
     { name = "hydra-core" },
-    { name = "meds" },
+    { name = "loguru" },
     { name = "numpy" },
     { name = "polars" },
     { name = "pyarrow" },
     { name = "scikit-learn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/27/3f/b8122c0aa1f114dd6c822a67976cb57c4cb2b14585f22b6aaaf9e7b91d67/meds_evaluation-0.0.6.tar.gz", hash = "sha256:d4d973b5ac9e56a6288e3eace99a02b4d93985c6f5aa92486ec03016b9dd3066", size = 96991, upload-time = "2026-04-21T20:56:54.441Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/fc/44a77a8cfee1e88f039eb5cd460fec917f4a338e9106dda791605931e556/meds_evaluation-0.0.3.tar.gz", hash = "sha256:586d5f0b27823fef91e59e1f94744ee52fe64932ca73be2ff4c321aff2ab5bfb", size = 17257, upload-time = "2025-03-03T21:35:06.025Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ee/65/03287ebfe8031cd9850621b3ddab3fa1e2a3442314d1898a6fb5d6783a49/meds_evaluation-0.0.6-py3-none-any.whl", hash = "sha256:ca53f0e1b10265a3a090e759e1cbd2c1c2593b66564ca17be91aceac1e969f1d", size = 9964, upload-time = "2026-04-21T20:56:53.137Z" },
+    { url = "https://files.pythonhosted.org/packages/58/fc/d3ca372b9d0724eb334dc7f50676ba8f12c30bc3c35be17178f28313f2c2/meds_evaluation-0.0.3-py3-none-any.whl", hash = "sha256:fb63459b293634bb6e26c0c1ae097e7c22865eb0ba251e7b137a3cb2b9a63035", size = 9420, upload-time = "2025-03-03T21:35:04.449Z" },
 ]
 
 [[package]]
@@ -912,7 +920,7 @@ test = [
 requires-dist = [
     { name = "aces-relaxations", path = "vendor/aces_relaxations-0.1.dev46+gadf435787-py3-none-any.whl" },
     { name = "everyquery", git = "https://github.com/payalchandak/EveryQuery?rev=13d7df8" },
-    { name = "meds-evaluation", marker = "extra == 'test'" },
+    { name = "meds-evaluation", marker = "extra == 'test'", specifier = "==0.0.3" },
     { name = "polars", specifier = ">=1.35,<2" },
     { name = "polars", marker = "extra == 'test'", specifier = ">=1" },
     { name = "pyarrow", marker = "extra == 'test'", specifier = ">=15" },

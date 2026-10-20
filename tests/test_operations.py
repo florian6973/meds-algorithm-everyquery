@@ -25,15 +25,16 @@ def test_slurm_dry_run_is_non_mutating():
         text=True,
         capture_output=True,
         check=True,
+        # Example values: the dry run only prints arguments, so the paths need not exist.
         env={
+            "MEDS_ROOT": "/example/meds",
+            "LABELS_DIR": "/example/labels",
+            "TASK_CRITERIA_FILE": "/example/task.yaml",
+            "PREDICATES_FILE": "/example/predicates.yaml",
             **os.environ,
             "PYTHONDONTWRITEBYTECODE": "1",
             # submit.sh calls `meds-model` by bare name: resolve it from this interpreter's environment.
             "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
-            # slurm/config.sh refuses to describe a run without its inputs; a dry run names example ones.
-            "MEDS_ROOT": os.environ.get("MEDS_ROOT", "/data/meds"),
-            "LABELS_DIR": os.environ.get("LABELS_DIR", "/data/labels/task"),
-            "TASK_CRITERIA_FILE": os.environ.get("TASK_CRITERIA_FILE", "/data/tasks/task.yaml"),
         },
     )
     after = {p.relative_to(ROOT) for p in ROOT.rglob("*")}

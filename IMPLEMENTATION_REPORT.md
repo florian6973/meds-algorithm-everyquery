@@ -136,9 +136,12 @@
 | Suite/run | Exact command | Pass/skip counts | Coverage/result |
 |---|---|---|---|
 | Local | `uv run pytest -rs` | 16 passed, 2 skipped (`meds_dev` / `real_data` markers not selected) | all held-out keys covered; signal AUROC 0.713, control 0.488 |
+| Local, template @ d72464f | `uv run --locked pytest -rs` | 15 passed, 2 skipped, 7.4 min (`test_end_to_end` now covers the zero-shot artifact checks) | label-stripped rerun of `predict` covers every key; split canaries absent from every fitted code (see below) |
 | Local, CPU only (`CUDA_VISIBLE_DEVICES= taskset -c 0-3`) | `uv run --locked pytest -rs` | 16 passed, 2 skipped, 29.5 min | same chain on 4 CPU cores; the two full pipelines take 872 s and 841 s |
 | GitHub Actions (ubuntu-latest, x86_64, no GPU, no secrets) | `uv sync --locked --extra test && uv run --locked pytest -rs` | 16 passed, 2 skipped, 24.5 min ([run 39307990992](https://github.com/florian6973/meds-model-everyquery/actions/runs/39307990992)) | aces-relaxations (private) installed from `vendor/` |
 | MEDS-DEV | `uv run pytest -m meds_dev -rs` | 1 passed | `mode=full` through MEDS-DEV @ 19a8aa3 (PR #330, `{task_criteria_path}`); predictions cover every held-out key |
+| MIMIC-IV demo, rerun after the template update (d72464f) | `MEDS_DEMO_DIR=<shared demo> uv run pytest -m real_data -rs` | 1 passed, 3.9 min | no regression |
+| MEDS-DEV, rerun after the template update (d72464f) | `uv run pytest -m meds_dev -rs` | 1 passed, 3.6 min | no regression |
 | MIMIC-IV demo | `MEDS_DEMO_DIR=<shared demo> uv run pytest -m real_data -rs` | 1 passed, 4.0 min, commit `63336cf` (clean) | 6/6 held-out keys predicted, all by EveryQuery (0 fallback); AUROC undefined (0 held-out positives) |
 | Full target dataset (name/revision: not selected) | not run | — | — |
 
@@ -171,9 +174,9 @@ subprocesses that it does not instrument. The demo ran on the shared GB10 alongs
   from MEDS-DEV @ 19a8aa3 into `tests/tasks/`.
 - Dataset, task, and predicate revisions: as above; synthetic predicates in `tests/tasks/predicates.yaml`.
   MIMIC-IV demo: see the MIMIC-IV demo section (MEDS-DEV @ 19a8aa3 task and predicates, digests listed).
-- Full-data task-selection repository commit: not reached.
+- Task-bundle kind (clinical ACES tasks / sampled code-by-horizon tasks) and the commit of the tool that built it: not reached.
 - Shared task-bundle identifier/path: not reached.
-- Task-bundle `tasks.yaml` SHA-256: not reached.
+- Digest of the bundle's task definitions: not reached.
 - Cluster checkout commit and job IDs: not reached.
 - Structured-result branch/PR: not reached.
 - Dependency/platform/hardware summary: Python 3.12, torch 2.14.1+cu130, NVIDIA GB10 (aarch64), `uv.lock`.
@@ -220,6 +223,19 @@ subprocesses that it does not instrument. The demo ran on the shared GB10 alongs
 - Failures and fixes: none in the demo run itself, and no change was needed between the synthetic
   gates and the demo. Without the rebase pre-pass, aces-relaxations rejects this task as not
   future-only.
+
+## Contract checks added by the template update (d72464f)
+
+- Label leakage: `test_end_to_end` reruns `predict` on an index with every label column removed. It
+  succeeds and covers every key. Without labels, `boolean_value` is simply not attached.
+- Transductive fitting: `tests.signal.add_split_canaries` adds one canary event to every tuning and
+  held-out subject (240 events). `fitted_codes` (`tests/e2e.py`) reads the cohort vocabulary, the
+  MEDS-Transforms code metadata including the value bins, and the ontology. No canary appears in any of
+  them. The check is not vacuous: EveryQuery's frequency filter removed all 240 canary events. Its code
+  counts are fitted on the train split only; counted over every split, the canaries (one per subject on
+  80 tuning and 160 held-out subjects) would pass the 2-subject threshold.
+- Every artifact records `config_digest` (`digest_config` of the resolved arguments, settings files
+  included).
 
 ## Template inconsistencies found (template @ a9b58dd, worked around here)
 

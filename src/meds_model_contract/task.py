@@ -88,6 +88,57 @@ class TaskSpec:
         }
 
 
+def split_files(labels_dir: Path | str, splits: Sequence[str] | None = None) -> list[Path]:
+    """The index's parquet files that belong to ``splits`` (all files when ``splits`` is empty).
+
+    A file belongs to a split when its stem or one of its directories is named after it, as MEDS-DEV and
+    ACES write them (``held_out.parquet``, ``held_out/0.parquet``).
+    """
+    root = Path(labels_dir)
+    files = sorted(root.rglob("*.parquet")) if root.is_dir() else [root]
+    if isinstance(splits, str):
+        raise TypeError(f"splits must be a sequence of split names, got the string {splits!r}")
+    if splits and root.is_dir():
+        selected = set(splits)
+        files = [
+            path
+            for path in files
+            if path.stem in selected or any(part in selected for part in path.relative_to(root).parts)
+        ]
+        if not files:
+            # Falling back to every split would silently score train rows as evaluation rows.
+            raise FileNotFoundError(f"No parquet files for splits {sorted(selected)} under {root}")
+    return files
+
+
+def read_context_labels(
+    labels_dir: Path | str, context_splits: Sequence[str], evaluated_splits: Sequence[str]
+) -> pl.DataFrame:
+    """Read labelled examples for in-context learning, never from an evaluated split.
+
+    A `packaged` model that learns inside `predict` (e.g. a prior-data fitted network) reads its labelled
+    context through this function (SPEC section 2.2). It refuses any overlap between the context splits and
+    the splits being predicted.
+    """
+    import polars as pl
+
+    overlap = set(context_splits) & set(evaluated_splits)
+    if not context_splits or overlap:
+        raise ValueError(
+            f"context splits {sorted(context_splits)} must be non-empty and disjoint from the evaluated "
+            f"splits {sorted(evaluated_splits)}"
+        )
+    columns = [*INDEX_COLUMNS, "boolean_value"]
+    frames = [
+        pl.read_parquet(path, columns=columns)
+        for path in split_files(labels_dir, context_splits)
+        if all(column in pl.read_parquet_schema(path) for column in columns)
+    ]
+    if not frames:
+        raise FileNotFoundError(f"No labelled parquet files for splits {sorted(context_splits)} under {labels_dir}")
+    return pl.concat(frames)
+
+
 def read_index(labels_dir: Path | str, splits: Sequence[str] | None = None) -> pl.DataFrame:
     """Read the requested evaluation index with every label column removed.
 
@@ -97,15 +148,7 @@ def read_index(labels_dir: Path | str, splits: Sequence[str] | None = None) -> p
     import polars as pl
 
     root = Path(labels_dir)
-    files = sorted(root.rglob("*.parquet")) if root.is_dir() else [root]
-    if splits and root.is_dir():
-        selected = set(splits)
-        matching = [
-            path
-            for path in files
-            if path.stem in selected or any(part in selected for part in path.relative_to(root).parts)
-        ]
-        files = matching or files
+    files = split_files(root, splits)
     frames = [
         pl.read_parquet(path, columns=list(INDEX_COLUMNS))
         for path in files
@@ -168,6 +211,38 @@ class RelaxationLedger:
             exact=value["exact"],
             steps=value.get("steps") or (),
         )
+
+
+def attach_ground_truth(
+    predictions: pl.DataFrame, labels_dir: Path | str, splits: Sequence[str] | None = None
+) -> pl.DataFrame:
+    """Join the index's label column onto final predictions, by key, for the evaluation file.
+
+    meds-evaluation reads ground truth from the predictions file. On an index without a label column the
+    predictions are returned unchanged, so `predict` works on unlabelled data. Call this only after every
+    probability is final: it is the one sanctioned label read on the prediction path (SPEC section 2.2), and nothing
+    computed from its output may feed back into a prediction.
+    """
+    import polars as pl
+
+    root = Path(labels_dir)
+    files = sorted(root.rglob("*.parquet")) if root.is_dir() else [root]
+    if splits and root.is_dir():
+        selected = set(splits)
+        files = [p for p in files if p.stem in selected or any(x in selected for x in p.relative_to(root).parts)]
+    keys = list(INDEX_COLUMNS)
+    frames = [
+        pl.read_parquet(path, columns=[*keys, "boolean_value"])
+        for path in files
+        if all(column in pl.read_parquet_schema(path) for column in [*keys, "boolean_value"])
+    ]
+    if not frames:
+        # An unlabelled index (e.g. real deployment, or the label-blindness check): nothing to attach.
+        return predictions
+    joined = predictions.drop("boolean_value", strict=False).join(pl.concat(frames), on=keys, how="left")
+    if joined.height != predictions.height or joined["boolean_value"].null_count():
+        raise ValueError("every prediction key must have exactly one ground-truth label")
+    return joined
 
 
 def check_decoded(index: pl.DataFrame, predictions: pl.DataFrame) -> pl.DataFrame:
