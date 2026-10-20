@@ -137,17 +137,17 @@
 |---|---|---|---|
 | Local | `uv run pytest -rs` | 16 passed, 2 skipped (`meds_dev` / `real_data` markers not selected) | all held-out keys covered; signal AUROC 0.713, control 0.488 |
 | Local, CPU only (`CUDA_VISIBLE_DEVICES= taskset -c 0-3`) | `uv run --locked pytest -rs` | 16 passed, 2 skipped, 29.5 min | same chain on 4 CPU cores; the two full pipelines take 872 s and 841 s |
-| GitHub Actions (ubuntu-latest, x86_64, no GPU, no secrets) | `uv sync --locked --extra test && uv run --locked pytest -rs` | see the "Model contract" workflow | aces-relaxations (private) installed from `vendor/` |
+| GitHub Actions (ubuntu-latest, x86_64, no GPU, no secrets) | `uv sync --locked --extra test && uv run --locked pytest -rs` | 16 passed, 2 skipped, 24.5 min ([run 39307990992](https://github.com/florian6973/meds-model-everyquery/actions/runs/39307990992)) | aces-relaxations (private) installed from `vendor/` |
 | MEDS-DEV | `uv run pytest -m meds_dev -rs` | 1 passed | `mode=full` through MEDS-DEV @ 19a8aa3 (PR #330, `{task_criteria_path}`); predictions cover every held-out key |
-| MIMIC-IV demo | `uv run pytest -m real_data -rs` | not run (requires human approval) | — |
+| MIMIC-IV demo | `MEDS_DEMO_DIR=<shared demo> uv run pytest -m real_data -rs` | 1 passed, 4.0 min, commit `63336cf` (clean) | 6/6 held-out keys predicted, all by EveryQuery (0 fallback); AUROC undefined (0 held-out positives) |
 | Full target dataset (name/revision: not selected) | not run | — | — |
 
 ## Review gates
 
 | Gate | Evidence reviewed | Reviewer/approval | Date or reference |
 |---|---|---|---|
-| Before MIMIC-IV demo | Source fidelity, local/MEDS-DEV results, predicates, demo plan | awaiting human review | — |
-| Before full target dataset | Demo result, target-dataset/task/predicate compatibility, access, full-run resources | not reached | — |
+| Before MIMIC-IV demo | Source fidelity, local/MEDS-DEV results, predicates, demo plan | approved by the user (relayed by the coordinator) | 2026-10-20 |
+| Before full target dataset | Demo result, target-dataset/task/predicate compatibility, access, full-run resources | awaiting human review; no full-data run started | — |
 
 ## Resource measurements
 
@@ -156,6 +156,12 @@
 | preprocess_data, synthetic cohort (540 subjects), GB10 | 15.5 | 1,684,441,088 | 2,513,260,544 | not measured |
 | pretrain, `tests/e2e.py:TINY` (6000 sequences, 5 epochs) | 62.6 | 3,151,422,464 | 3,748,282,368 | not measured |
 | predict, in-ICU mortality, 145 held-out rows | 5.6 | 2,597,352,448 | 3,284,361,216 | not measured |
+| preprocess_data, MIMIC-IV demo (100 subjects, 8,739-code vocabulary), GB10 | 56.0 | 8,641,748,992 | 8,955,940,864 | not measured |
+| pretrain, MIMIC-IV demo, `TINY` settings | 164.5 | 3,341,163,520 | 3,747,401,728 | not measured |
+| predict, MIMIC-IV demo in-ICU mortality, 6 held-out rows | 14.5 | 2,696,593,408 | 3,295,875,072 | not measured |
+
+GPU memory is not measured: the template's `measured_artifact` records `gpu: null`, and EveryQuery runs in
+subprocesses that it does not instrument. The demo ran on the shared GB10 alongside two other models' demos.
 
 ## Environment and provenance
 
@@ -164,12 +170,56 @@
   `mortality/in_icu/first_24h` and `abnormal_lab/blood_chemistry/hyponatremia/first_24h` copied verbatim
   from MEDS-DEV @ 19a8aa3 into `tests/tasks/`.
 - Dataset, task, and predicate revisions: as above; synthetic predicates in `tests/tasks/predicates.yaml`.
+  MIMIC-IV demo: see the MIMIC-IV demo section (MEDS-DEV @ 19a8aa3 task and predicates, digests listed).
 - Full-data task-selection repository commit: not reached.
 - Shared task-bundle identifier/path: not reached.
 - Task-bundle `tasks.yaml` SHA-256: not reached.
 - Cluster checkout commit and job IDs: not reached.
 - Structured-result branch/PR: not reached.
 - Dependency/platform/hardware summary: Python 3.12, torch 2.14.1+cu130, NVIDIA GB10 (aarch64), `uv.lock`.
+
+## MIMIC-IV demo
+
+- Dataset: the shared MIMIC-IV demo built by MEDS-DEV's `meds-dev-dataset` (`dataset.json`: MIMIC-IV
+  `3.1:0.1.0`, ETL `MEDS_transforms 0.6.2`, MEDS `0.4.1`), passed with `MEDS_DEMO_DIR`.
+- Task and predicates: MEDS-DEV @ `19a8aa3417fae3586b2e8f0f17aba19ddb0560d4` (PR #330 head, pinned by
+  `tests/integration.py`). `mortality/in_icu/first_24h.yaml` has digest `sha256:08f1a9fd…c800f`, and
+  `datasets/MIMIC-IV/predicates.yaml` has digest `sha256:f51853db…b301d`. The task's semantics digest is
+  `sha256:ea564f89…dad13`. Labels come from MEDS-DEV's own `meds-dev-task`.
+- Cohort (ACES, upstream):
+
+| Split | Rows | Positives | Subjects |
+|---|---:|---:|---:|
+| train | 60 | 8 | 47 |
+| tuning | 8 | 1 | 5 |
+| held_out | 6 | 0 | 4 |
+
+- Key coverage: 6 of 6 held-out keys are predicted, all scored by EveryQuery with no fallback. Keys are
+  unique and match the labels exactly (`assert_prediction_keys`). The predictions conform to
+  meds-evaluation's `PredictionSchema`.
+- AUROC (informational): undefined, because the held-out split has no positive. Predicted
+  probabilities range from 0.155 to 0.292. The model is the `TINY` test-scale one, not a scientific
+  result.
+- Translation on real data: the plan is the design doc's worked example (§7.1). Against the ACES labels
+  of all 74 cohort rows (every split), EveryQuery's window semantics give the same label on 74 of 74
+  rows (9 positive), and every forced condition is true on 74 of 74 rows. There were no timestamp ties,
+  so the competing-risk bound lost nothing on this cohort.
+- `relaxations.yaml` (`predictions/bundle/relaxations.yaml`), `exact: false`:
+
+| Step | Kind | Direction | Detail |
+|---|---|---|---|
+| `rebase_on_prediction_time` | label_preserving | exact | `gap`: (trigger, trigger + 2 days] → (input.end, input.end + 1 day] |
+| `normalize` | label_preserving | exact | re-rooted at the prediction time |
+| `competing_risk_bound` | approximation | strengthening | death removed from the bound `discharge_or_death`; exact except ties |
+| `condition_never` | label_preserving | exact | `discharge_or_death` never in the first day: forced NO on `ICU_DISCHARGE`, `MEDS_DEATH` |
+| `condition_never` | label_preserving | exact | `icu_admission` never in the first day: forced NO on `ICU_ADMISSION` |
+| `dropped_criterion` | approximation | unknown | realizability "at least one `discharge_or_death`" spans two nodes |
+
+  Decoded quantity: `P(MEDS_DEATH in (t0 + 1d, next ICU_DISCHARGE) | ICU_DISCHARGE=NO; MEDS_DEATH=NO;
+  ICU_ADMISSION=NO)`.
+- Failures and fixes: none in the demo run itself, and no change was needed between the synthetic
+  gates and the demo. Without the rebase pre-pass, aces-relaxations rejects this task as not
+  future-only.
 
 ## Template inconsistencies found (template @ a9b58dd, worked around here)
 
