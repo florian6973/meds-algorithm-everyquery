@@ -1,0 +1,25 @@
+## MEDS-DEV descriptor for EveryQuery. This retains the established command-slot interface.
+## Each MEDS-DEV run directory {output_dir} holds this run's artifacts as sibling subdirectories (data/,
+## pretrained/, predictions/): MEDS-DEV keeps its own cmd.sh and .done marker in {output_dir}, and artifacts
+## are published by publishing their own destination directory.
+## Zero-shot commands receive the task itself through {task_criteria_path}, which needs the MEDS-DEV
+## passthrough described in SPEC.md section 2.4 (the analogue of {predicates_path}).
+##
+## The `${oc.env:EVERYQUERY_ARGS,''}` suffix lets a caller append run-specific `key=value` arguments (the
+## test gate passes `config_file=<json>` for a laptop-sized run). MEDS-DEV resolves it when it loads this
+## file, and an unset variable expands to nothing, leaving EveryQuery's production defaults.
+metadata:
+  description: "EveryQuery (conditional multitask) used zero-shot through an ACES-to-EveryQuery task translator."
+  contacts:
+    - name: "Florent Pollet"
+      email: "ffp2106@cumc.columbia.edu"
+
+commands:
+  unsupervised:
+    train: |-
+      everyquery preprocess_data --profile zero_shot_direct external_meds_dir={dataset_dir} external_predicates_file={predicates_path} output_data_dir={output_dir}/data do_overwrite=true ${oc.env:EVERYQUERY_ARGS,''}
+      everyquery pretrain --profile zero_shot_direct input_data_dir={output_dir}/data output_pretrained_algorithm_dir={output_dir}/pretrained ${oc.env:EVERYQUERY_ARGS,''}
+  supervised:
+    train: null
+    predict: |-
+      everyquery predict_zero_shot_direct --profile zero_shot_direct input_data_dir={model_initialization_dir}/data input_pretrained_algorithm_dir={model_initialization_dir}/pretrained external_index_dir={labels_dir} external_task_criteria_file={task_criteria_path} external_predicates_file={predicates_path} splits=[{split}] output_predictions_dir={output_dir}/predictions do_overwrite=true external_evaluation_labels_dir={labels_dir} ${oc.env:EVERYQUERY_ARGS,''}

@@ -14,12 +14,12 @@ Sources read: EveryQuery @ `13d7df8` (`docs/MULTITASK.md`, `data/schema.py`, `da
 | Input | Where it comes from |
 |---|---|
 | ACES criteria + dataset predicates | `external_task_criteria_file` + `external_predicates_file` (`TaskSpec`) |
-| index `(subject_id, prediction_time)` | `external_labels_dir`, read with `read_index` (no label column) |
+| index `(subject_id, prediction_time)` | `external_index_dir` and `splits` (`PredictionIndex`, keys only) |
 | MEDS data, pretrained EQ | `preprocess_data` and `pretrain` artifacts |
 
 | Output | |
 |---|---|
-| `predicted_boolean_probability` per index key | `predict` |
+| `predicted_boolean_probability` per index key | `predict_zero_shot_direct` |
 | `relaxations.yaml` | every step between the requested ACES task and the quantity returned |
 
 The cohort is never rebuilt: every index row was extracted by ACES upstream, so **every row already
@@ -85,7 +85,7 @@ index ────┘                                  │                      
                                              └──────────────── relaxations.yaml ───────────────────┘
 ```
 
-Profile: **`zero_shot_direct`** (`preprocess_data`, `pretrain`, `predict`).
+Profile: **`zero_shot_direct`** (`preprocess_data`, `pretrain`, `predict_zero_shot_direct`).
 
 The two zero-shot profiles differ in how the model answers (SPEC §3.1):
 
@@ -94,26 +94,29 @@ The two zero-shot profiles differ in how the model answers (SPEC §3.1):
   windows?", and MOTOR answers time-to-event queries. Their inference needs the task, because the task
   decides which queries to ask.
 - A **materialized** model generates possible futures, e.g. an autoregressive EHR generator. Its
-  `infer` is task-independent and can be reused across tasks, and `predict` applies the task to the
+  `infer_trajectories` is task-independent and can be reused across tasks, and its prediction step applies the task to the
   generated futures, for example by running ACES over each trajectory.
 
-EveryQuery is direct. So `predict` does encode → `EQ_predict_multitask` → decode in one command. It
+EveryQuery is direct. So `predict_zero_shot_direct` does encode → `EQ_predict_multitask` → decode in one
+step. It
 publishes the intermediates next to `predictions.parquet` so that decoding choices (§6) stay inspectable:
 
 ```
 predictions/
-├── predictions.parquet, coverage.json, manifest.yaml
+├── predictions.parquet, coverage.json
+├── relaxations.yaml             the ledger, where the runner requires it
+├── manifest.yaml, config.json, request.json   written by the runner
 └── bundle/
     ├── task/rebased_task.yaml   the task after the §4.1 pre-pass
     ├── plan.json                windows, conditions, scored nodes, ledger steps
     ├── grid/{split}.arrow       the QuerySeqSchema grid given to EveryQuery
     ├── raw.arrow                EveryQuery's probability per (row, scored node)
-    ├── index.arrow              each row's split and whether EveryQuery could score it
-    └── relaxations.yaml
+    └── index.arrow              each row's split and whether EveryQuery could score it
 ```
 
 The bundle's tables are Arrow IPC (`polars.read_ipc`), not parquet. `predictions.parquet` must be the
-artifact's only keyed parquet, because the contract's key check and meds-evaluation scan the directory.
+artifact's only parquet, because the runner's prediction check and meds-evaluation read every parquet
+below the directory.
 
 The artifact carries the task's `semantics_digest`, as every task-conditioned artifact does.
 
@@ -296,11 +299,12 @@ loader crashes on a row with no history, so such rows are never written to the g
 fallback count is recorded in `coverage.json` and in `relaxations.yaml`; it is never silent.
 
 `EQ_predict_multitask` scores only the `tuning` and `held_out` splits. Rows of the `train` split are
-EveryQuery's pretraining data, and `predict` refuses them with a message to pass `splits`.
+EveryQuery's pretraining data, and `predict_zero_shot_direct` refuses them with a message to pass `splits`.
 
 **Evaluation pass-through.** meds-evaluation requires `boolean_value` in the predictions file, and MEDS-DEV
-hands it nothing else. So `predict` joins the index's labels by key *after* the probabilities are final
-and validated. This is the only place a label is read, and nothing computed depends on it.
+hands it nothing else. This package never reads a label: it writes predictions without `boolean_value`, and
+the `meds-algorithm` runner joins the labels of `external_evaluation_labels_dir` by key *after* it has
+validated the probabilities.
 
 ## 7. Worked examples (MEDS-DEV, MIMIC-IV predicates)
 
@@ -355,8 +359,9 @@ criteria:      no_discharge: start + 1 day (hospital_admission: (None, 0), disch
   and unmatched labels raise.
 - **Label blindness.** No grid value depends on data after `t₀`, and the grid's `answers[-1]` is a constant
   placeholder.
-- **End to end.** A tiny EQ is pretrained on a synthetic dataset; `predict` covers every index
-  key.
+- **End to end.** A tiny EQ is pretrained on a synthetic dataset; `predict_zero_shot_direct` covers every
+  index key, and its predictions are unchanged when the labels are removed or when every evaluated
+  subject's events after its last prediction time are rewritten.
 
 ## 9. Roadmap (not in v1)
 

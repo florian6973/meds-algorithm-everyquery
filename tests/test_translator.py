@@ -37,12 +37,17 @@ def raw_events(meds) -> pl.DataFrame:
 @pytest.fixture(scope="module")
 def data_dir(meds, tmp_path_factory) -> Path:
     """The real preprocess_data artifact: EveryQuery's vocabulary, value bins, and ontology."""
-    from everyquery.__main__ import REPOSITORY
+    from everyquery.everyquery import create_repository
 
-    out = tmp_path_factory.mktemp("preprocessed") / "data"
-    REPOSITORY.run(
+    root = tmp_path_factory.mktemp("preprocessed")
+    out = root / "data"
+    create_repository().run(
         "preprocess_data",
-        {"external_meds_dir": str(meds), "output_data_dir": str(out), **TINY["preprocess_data"]},
+        {
+            "external_meds_dir": str(meds),
+            "output_data_dir": str(out),
+            "config_file": str(TINY.save(root / "config.json")),
+        },
     )
     return out
 

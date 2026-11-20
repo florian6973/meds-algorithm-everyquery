@@ -1,50 +1,62 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-# Not "everyquery": that normalizes to the same distribution name as the upstream "EveryQuery".
-name = "meds-model-everyquery"
+name = "meds-algorithm-everyquery"
 version = "0.1.0"
-description = "EveryQuery implemented against the minimal MEDS model contract."
-# aces-relaxations requires 3.12; one minor version keeps the lock (and CI) to the tested interpreter.
+description = "EveryQuery (conditional multitask) used zero-shot through an ACES-to-EveryQuery task translator."
+readme = "README.md"
+authors = [{name = "Florent Pollet", email = "ffp2106@cumc.columbia.edu"}]
+license = "MIT"
+license-files = ["LICENSE*"]
+
+# aces-relaxations requires Python 3.12. The upper bound keeps the lock and CI on the tested interpreter:
+# EveryQuery caps pyarrow below 22, which has no wheels for Python 3.14, so an unbounded range makes uv
+# pick an interpreter for which pyarrow must be compiled.
 requires-python = ">=3.12,<3.13"
-# Both upstreams are pinned exactly: EveryQuery's multitask pipeline is unreleased, and aces-relaxations
-# is pre-1.0 (its PR #18 already moved functions a sibling adapter imported). aces-relaxations is a
-# private repository, so it is vendored as a wheel (vendor/PROVENANCE.md, [tool.uv.sources] below).
+# Both upstreams are pinned exactly. EveryQuery 0.7.0 is the first release with the conditional multitask
+# pipeline (EQ_generate_multitask_sequences, EQ_predict_multitask) that this package drives.
 dependencies = [
   "pyyaml>=6",
   "polars>=1.35,<2",
-  "EveryQuery @ git+https://github.com/payalchandak/EveryQuery@13d7df8",
-  "aces-relaxations==0.1.dev46+gadf435787",
+  "meds-algorithm[data]==0.4.0a5",
+  "EveryQuery==0.7.0",
+  "aces-relaxations==0.1.0",
 ]
 
-[tool.hatch.metadata]
-allow-direct-references = true
-
-[tool.uv]
-environments = ["sys_platform == 'linux'"]
-
-# torch comes from PyPI on every architecture: its x86_64 build runs on CPU-only CI runners and on CUDA
-# hosts, and its aarch64 build is the CUDA build the GB10 host uses.
-[tool.uv.sources]
-aces-relaxations = { path = "vendor/aces_relaxations-0.1.dev46+gadf435787-py3-none-any.whl" }
-
 [project.optional-dependencies]
+orchestration = ["meds-algorithm[orchestration]==0.4.0a5"]
 # meds-evaluation is pinned to the version MEDS-DEV evaluates predictions with.
-test = ["pytest>=8", "polars>=1", "pyarrow>=15", "meds-evaluation==0.0.3"]
+test = ["meds-algorithm[conformance]==0.4.0a5"]
+
+# Development only (uv ignores this when building, so the published requirement stays the PyPI pin above):
+# the temporal-leakage conformance checks were added to meds-algorithm after the 0.4.0a5 release. Remove
+# this source once a release contains them.
+[tool.uv.sources]
+meds-algorithm = { git = "https://github.com/McDermottHealthAI/meds-algorithm", rev = "fa8cdfad1" }
+
+[project.urls]
+Repository = "https://github.com/florian6973/meds-algorithm-everyquery"
 
 [project.scripts]
-meds-model = "everyquery.__main__:main"
-meds-model-add-to-meds-dev = "meds_model_contract.meds_dev:main"
+everyquery = "everyquery.__main__:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/everyquery", "src/meds_model_contract"]
+packages = ["src/everyquery"]
+
+# Keep one editable source; copy only portable defaults into the installed wheel.
+[tool.hatch.build.targets.wheel.force-include]
+"configs/runs" = "everyquery/resources/runs"
+"algorithms" = "everyquery/resources/algorithms"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/configs/runs", "/algorithms", "/tests", "/scripts", "/docs", "/README.md", "/RELEASING.md", "/CHANGELOG.md", "/LICENSE*", "/pyproject.toml", "/uv.lock"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
   "meds_dev: opt-in end-to-end execution through MEDS-DEV",
   "real_data: opt-in MIMIC-IV demo end-to-end conformance",
-  "slow: integration tests that create isolated environments or run a full model profile",
+  "slow: integration tests that create isolated environments or run a full algorithm profile",
 ]

@@ -27,7 +27,8 @@ if [[ -n "$tree_status" ]]; then
   fi
 fi
 
-mapfile -t declared < <(meds-model commands)
+declared_text="$(everyquery commands --profile "$PROFILE")"
+mapfile -t declared <<< "$declared_text"
 if [[ -z "${declared[0]:-}" ]]; then
   echo "No commands declared" >&2
   exit 1
@@ -35,7 +36,7 @@ fi
 
 # STAGES submits a subset of the profile's commands (comma- or space-separated), in profile order. A task
 # bundle shares one preprocess_data and one pretrain across many tasks: run those once with SHARED_DIR set,
-# then submit only the per-task commands (e.g. STAGES=infer,predict) for each task with the same SHARED_DIR.
+# then submit only the per-task commands (e.g. STAGES=infer_trajectories,predict_zero_shot_materialized) for each task with the same SHARED_DIR.
 # Names are validated against the declared commands, so a typo fails instead of submitting nothing.
 commands=("${declared[@]}")
 if [[ -n "${STAGES:-}" ]]; then
@@ -55,18 +56,32 @@ if [[ -n "${STAGES:-}" ]]; then
 fi
 
 run_id="${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-${GITHUB_SHA:-local}}"
-RUN_DIR="${RUN_DIR:-$RUN_ROOT/$run_id/artifacts}"
-# Task-independent artifacts (data/, pretrained/) live in SHARED_DIR; per-run artifacts (model/, inference/,
+RUN_DIR="${RUN_DIR:-$RUN_ROOT/$run_id/$PROFILE/artifacts}"
+# Task-independent artifacts (data/, pretrained/) live in SHARED_DIR; per-run artifacts (algorithm/, inference/,
 # predictions/) in RUN_DIR. Unset, both are the same directory, which is what a single-task run wants.
 SHARED_DIR="${SHARED_DIR:-$RUN_DIR}"
 export RUN_DIR SHARED_DIR
 dependency=""
+# ARGS_<command> appends algorithm-owned key=value arguments to one command without editing config.sh (which would
+# leave the tree dirty), e.g. ARGS_infer_trajectories="n_trajectories=8 max_new_tokens=4096". They are recorded in the
+# command's args file like every other argument. SBATCH_EXTRA adds sbatch flags to every job, e.g.
+# SBATCH_EXTRA="--exclude=node1,node2".
+command_args() {
+  stage_args "$1"
+  local extra_var="ARGS_$1"
+  local item
+  for item in ${!extra_var:-}; do
+    printf '%s\n' "$item"
+  done
+}
+read -r -a sbatch_extra <<< "${SBATCH_EXTRA:-}"
+
 for command in "${commands[@]}"; do
-  args_dir="$RUN_ROOT/$run_id/command-args"
+  args_dir="$RUN_ROOT/$run_id/$PROFILE/command-args"
   args_file="$args_dir/$command.args"
   if ! $dry_run; then
     mkdir -p "$args_dir"
-    stage_args "$command" > "$args_file"
+    command_args "$command" > "$args_file"
   fi
   partition="$PARTITION_GPU"
   time_limit="$TIME_GPU"
@@ -80,14 +95,15 @@ for command in "${commands[@]}"; do
   if [[ -n "$dependency" ]]; then
     submit+=(--dependency="afterok:$dependency")
   fi
-  submit+=("${gres[@]}" --export="ALL,MEDS_MODEL_COMMAND=$command,MEDS_MODEL_ARGS_FILE=$args_file,RUN_ID=$run_id" "$SCRIPT_DIR/job.sbatch")
+  submit+=(${sbatch_extra[@]+"${sbatch_extra[@]}"})
+  submit+=("${gres[@]}" --export="ALL,PROFILE=$PROFILE,MEDS_ALGORITHM_COMMAND=$command,MEDS_ALGORITHM_ARGS_FILE=$args_file,RUN_ID=$run_id" "$SCRIPT_DIR/job.sbatch")
   if $dry_run; then
-    # Print what the model will be told to do, not only the sbatch wrapper. Without this
-    # a --dry-run review cannot show the model's arguments at all, so grepping it for a
+    # Print what the algorithm will be told to do, not only the sbatch wrapper. Without this
+    # a --dry-run review cannot show the algorithm's arguments at all, so grepping it for a
     # misrouted input directory returns nothing -- which is also what a correct run looks
     # like, making the review unfalsifiable for the thing it exists to check. Written to
     # stdout only: dry-run stays non-mutating, so no args file is produced.
-    stage_args "$command" | sed "s|^|# $command: |"
+    command_args "$command" | sed "s|^|# $command: |"
     printf '%q ' "${submit[@]}"
     printf '\n'
     dependency="DRY_RUN_${command}"
