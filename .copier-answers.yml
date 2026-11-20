@@ -9,7 +9,7 @@ algorithm_slug: everyquery
 author_email: ffp2106@cumc.columbia.edu
 author_name: Florent Pollet
 implementation_source: https://github.com/payalchandak/EveryQuery @ v0.7.0 (13d7df8)
-license_expression: ''
+license_expression: MIT
 package_name: meds-algorithm-everyquery
 profiles:
 - zero_shot_direct
