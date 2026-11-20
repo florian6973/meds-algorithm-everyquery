@@ -11,8 +11,10 @@ authors = [{name = "Florent Pollet", email = "ffp2106@cumc.columbia.edu"}]
 license = "MIT"
 license-files = ["LICENSE*"]
 
-# aces-relaxations requires Python 3.12.
-requires-python = ">=3.12"
+# aces-relaxations requires Python 3.12. The upper bound keeps the lock and CI on the tested interpreter:
+# EveryQuery caps pyarrow below 22, which has no wheels for Python 3.14, so an unbounded range makes uv
+# pick an interpreter for which pyarrow must be compiled.
+requires-python = ">=3.12,<3.13"
 # Both upstreams are pinned exactly. EveryQuery 0.7.0 is the first release with the conditional multitask
 # pipeline (EQ_generate_multitask_sequences, EQ_predict_multitask) that this package drives.
 dependencies = [
