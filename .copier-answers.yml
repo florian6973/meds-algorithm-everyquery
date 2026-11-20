@@ -1,11 +1,17 @@
 # This file is managed by Copier. Edit copier.yml or rerun Copier instead of editing it directly.
-_commit: d72464f
-_src_path: https://github.com/florian6973/MEDS_model_template.git
+_commit: v0.4.0a2-4-g731e759
+_src_path: gh:McDermottHealthAI/MEDS_algorithm_template
+algorithm_class: EveryQuery
+algorithm_description: EveryQuery (conditional multitask) used zero-shot through an
+    ACES-to-EveryQuery task translator.
+algorithm_name: EveryQuery
+algorithm_slug: everyquery
 author_email: ffp2106@cumc.columbia.edu
 author_name: Florent Pollet
-implementation_source: https://github.com/payalchandak/EveryQuery @ 13d7df8
-model_description: EveryQuery implemented against the minimal MEDS model contract.
-model_name: EveryQuery
-model_slug: everyquery
-profile: zero_shot_direct
+implementation_source: https://github.com/payalchandak/EveryQuery @ v0.7.0 (13d7df8)
+license_expression: ''
+package_name: meds-algorithm-everyquery
+profiles:
+- zero_shot_direct
+repository_url: https://github.com/florian6973/meds-algorithm-everyquery
 uses_predicates: true

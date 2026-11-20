@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-#SBATCH --job-name=meds-model
+#SBATCH --job-name=everyquery
 set -euo pipefail
 
-: "${MEDS_MODEL_COMMAND:?MEDS_MODEL_COMMAND is required}"
+: "${MEDS_ALGORITHM_COMMAND:?MEDS_ALGORITHM_COMMAND is required}"
 : "${RUN_ID:?RUN_ID is required}"
-: "${MEDS_MODEL_ARGS_FILE:?MEDS_MODEL_ARGS_FILE is required}"
+: "${MEDS_ALGORITHM_ARGS_FILE:?MEDS_ALGORITHM_ARGS_FILE is required}"
 
-mapfile -t model_args < "$MEDS_MODEL_ARGS_FILE"
-meds-model "$MEDS_MODEL_COMMAND" "${model_args[@]}" "$@"
+mapfile -t algorithm_args < "$MEDS_ALGORITHM_ARGS_FILE"
+everyquery "$MEDS_ALGORITHM_COMMAND" --profile "${PROFILE:?PROFILE is required}" "${algorithm_args[@]}" "$@"

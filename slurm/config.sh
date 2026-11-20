@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# Model-owned cluster settings. This file is the only SLURM file expected to need routine edits.
-PARTITION_CPU="cpu"
-PARTITION_GPU="gpu"
-TIME_CPU="01:00:00"
-TIME_GPU="04:00:00"
-CPUS="4"
-MEMORY="16G"
-GPUS="1"
+# Algorithm-owned cluster settings. This file is the only SLURM file expected to need routine edits.
+# Defaults; each can be overridden from the submit environment (e.g. MEMORY=96G STAGES=pretrain submit.sh), so a
+# resource change does not need a commit. Size them per stage by submitting stages separately with STAGES.
+PARTITION_CPU="${PARTITION_CPU:-cpu}"
+PARTITION_GPU="${PARTITION_GPU:-gpu}"
+TIME_CPU="${TIME_CPU:-01:00:00}"
+TIME_GPU="${TIME_GPU:-04:00:00}"
+CPUS="${CPUS:-4}"
+MEMORY="${MEMORY:-16G}"
+GPUS="${GPUS:-1}"
 RUN_ROOT="${RUN_ROOT:-runs}"
+PROFILE="${PROFILE:-zero_shot_direct}"
+export PROFILE
 
-# Print the implementation-specific key=value arguments for one command of the zero_shot_direct profile. Keep
-# secrets out of this file; obtain them from the submit environment. Paths below are examples and must be
-# finalized with tests/e2e.py. Task-independent artifacts (data/, pretrained/) are in $SHARED_DIR; per-run
-# artifacts (model/, inference/, predictions/) in $RUN_DIR. submit.sh sets both (SHARED_DIR defaults to RUN_DIR).
-# TASK_PREDICATES_FILE (default PREDICATES_FILE) binds the task for predict. When it defines label concepts
-# (e.g. a task-suite layer with `aki`), it must differ from PREDICATES_FILE, which preprocess_data may ingest.
+# Shared artifacts may only be reused after validating their configuration and input identities.
+# Embeddings need training/tuning keys to fit a probe. Inference never reads the label values.
+# TASK_PREDICATES_FILE is separate from dataset-level PREDICATES_FILE.
 stage_args() {
+  if [[ -n "${ALGORITHM_CONFIG_FILE:-}" ]]; then
+    printf '%s\n' "config_file=$ALGORITHM_CONFIG_FILE"
+  fi
   case "$1" in
-    preprocess_data) printf '%s\n' "external_meds_dir=${MEDS_ROOT:?set MEDS_ROOT}" "external_predicates_file=${PREDICATES_FILE:?set PREDICATES_FILE}" "output_data_dir=${SHARED_DIR:?set SHARED_DIR}/data" ;;
-    pretrain) printf '%s\n' "input_data_dir=$SHARED_DIR/data" "output_pretrained_model_dir=$SHARED_DIR/pretrained" ;;
-    predict) printf '%s\n' "input_data_dir=$SHARED_DIR/data" "input_pretrained_model_dir=$SHARED_DIR/pretrained" "external_labels_dir=${LABELS_DIR:?set LABELS_DIR}" "external_task_criteria_file=${TASK_CRITERIA_FILE:?set TASK_CRITERIA_FILE}" "external_predicates_file=${TASK_PREDICATES_FILE:-${PREDICATES_FILE:?set PREDICATES_FILE}}" "splits=[${SPLIT:-held_out}]" "output_predictions_dir=$RUN_DIR/predictions" ;;
+    preprocess_data) printf '%s\n' "external_meds_dir=${MEDS_ROOT:?set MEDS_ROOT}" "output_data_dir=$SHARED_DIR/data" "external_predicates_file=${PREDICATES_FILE:?set PREDICATES_FILE}" ;;
+    pretrain) printf '%s\n' "input_data_dir=$SHARED_DIR/data" "output_pretrained_algorithm_dir=$SHARED_DIR/pretrained" ;;
+    predict_zero_shot_direct) printf '%s\n' "input_data_dir=$SHARED_DIR/data" "input_pretrained_algorithm_dir=$SHARED_DIR/pretrained" "external_index_dir=${INDEX_DIR:?set INDEX_DIR to the prediction index}" "external_task_criteria_file=${TASK_CRITERIA_FILE:?set TASK_CRITERIA_FILE}" "output_predictions_dir=$RUN_DIR/predictions" "splits=[${SPLITS:-held_out}]" "external_predicates_file=${TASK_PREDICATES_FILE:-${PREDICATES_FILE:?set PREDICATES_FILE}}" ;;
     *) return 2 ;;
   esac
 }

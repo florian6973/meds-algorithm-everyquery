@@ -1,51 +1,117 @@
 # EveryQuery
 
-EveryQuery implemented against the minimal MEDS model contract.
+## Python API and named command
 
-This repository implements the **`zero_shot_direct`** model profile under version 2 of the minimal MEDS model
-contract. The contract standardizes MEDS input, command meanings and arguments, artifact envelopes,
-final predictions, measurements, MEDS-DEV packaging, and operational interfaces. The model owns every
-computational choice and every intermediate payload.
+The implementation is `src/everyquery/everyquery.py`, with configuration in `config.py`.
+Both concrete classes are public package exports:
 
-## Model profile commands
+```python
+from everyquery import EveryQuery, EveryQueryConfig
 
-```text
-preprocess_data -> pretrain -> predict
+algorithm = EveryQuery(EveryQueryConfig())
 ```
+
+Run typed requests through `meds_algorithm.StepRunner.run(...)` so validation, measurements and
+publication apply. Calling an implementation method directly bypasses that execution contract.
+After installation, the algorithm's own `everyquery` command runs the CLI:
 
 ```bash
-meds-model commands
-meds-model <command> key=value ...
+everyquery commands --profile zero_shot_direct
 ```
+
+EveryQuery (conditional multitask) used zero-shot through an ACES-to-EveryQuery task translator.
+
+This repository declares the **`zero_shot_direct`** profiles under version 4 of the minimal MEDS algorithm
+contract. The contract standardizes MEDS input, command meanings and arguments, artifact envelopes,
+final predictions, measurements, MEDS-DEV packaging, and operational interfaces. The algorithm owns every
+computational choice and every intermediate payload.
+
+## Algorithm profile commands
+
+- `zero_shot_direct`: `preprocess_data → pretrain → predict_zero_shot_direct`
+
+```bash
+everyquery profiles
+everyquery commands --profile zero_shot_direct
+everyquery <step> --profile <profile> key=value ...
+```
+
+Each profile has `algorithms/<profile>/model.yaml`. Multiple profiles share one Python package and one
+registry; select one explicitly for each run. `STUB_PROFILES` tracks implementation status separately.
+Read [Software contract](SPEC.md) for exact class responsibilities and step inputs.
 
 Intermediate artifacts may be tensors, files, databases, external-system references, or any other
 implementation-owned representation. Generic tests inspect only their `manifest.yaml` envelopes. They
 must not assume batches, Lightning, PyTorch, Parquet intermediate data, or iteration order.
 
+## Profile runner (prototype)
+
+Install `uv sync --extra orchestration --extra test`, then fill the input paths and new output directory
+in `configs/runs/run.yaml`. Algorithm settings belong under `algorithm`; core validates them using
+this repository's concrete Config class.
+
+```bash
+uv run everyquery run --dry-run
+uv run everyquery run execution=local
+# Use a NEW output_dir and configure your cluster's resources before submission:
+uv run everyquery run execution=slurm output_dir=/runs/new-cluster-run
+```
+
+A dry run prints all resolved arguments, paths, configuration and resources without writing files or
+submitting jobs. Local execution uses fresh subprocesses; Submitit submits separate dependent SLURM
+jobs. See the [shared runner guide](https://meds-algorithm.readthedocs.io/en/latest/running/#profile-runner-prototype)
+for stage subsets, artifact reuse, resource configuration and prototype limitations. The existing
+per-step CLI and shell launcher remain available for comparison. This prototype does not implement
+Hydra multirun, multi-node training or checkpoint/resume.
+
+## Publishing this algorithm
+
+Follow [the release guide](RELEASING.md) for package metadata, one-time PyPI Trusted Publisher setup,
+installed-wheel checks, and version-tag publication. All profiles ship in the `meds-algorithm-everyquery`
+distribution. Tests run in CI; publishing is an explicit workflow dispatch after implementation.
+
 ## Inputs and predicates
 
 - `external_meds_dir` is the standard MEDS dataset boundary.
-- `external_labels_dir` supplies task prediction times and training labels where the model profile needs them.
+- `external_index_dir` supplies only `(subject_id, prediction_time)` to inference and scoring.
+- `external_labels_dir` supplies permitted training targets or explicit in-context examples.
+- `external_evaluation_labels_dir`, when supplied, is used only to attach truth after scores are fixed.
 - `external_predicates_file` supplies dataset-specific predicates when useful. For MIMIC-IV, reuse the
   predicates from MEDS-DEV. This repository decides whether and how to interpret them.
 
 A command that consumes predicates records their absolute path and SHA-256 digest in its manifest.
 Predicates do not imply a standard feature representation.
 
-## Implementing the model
+## Implementing the algorithm
 
 Read [AGENTS.md](AGENTS.md), [SPEC.md](SPEC.md), and
 [docs/IMPLEMENTATION_GUIDE.md](docs/IMPLEMENTATION_GUIDE.md) completely before changing implementation
 files. The implementation source recorded when this repository was generated is:
 
 ```text
-https://github.com/payalchandak/EveryQuery @ 13d7df8
+https://github.com/payalchandak/EveryQuery @ v0.7.0 (13d7df8)
 ```
 
-The model-owned surface is `src/everyquery/commands.py`, command configuration, `model.yaml`, and
-`tests/e2e.py`. Implement every registered command, define exact intermediate compatibility checks,
-finalize MEDS-DEV command strings, and complete the report. Keep `IS_STUB = True` until the actual model profile
-runs end to end.
+The algorithm-owned surface is `src/everyquery/everyquery.py` (the typed algorithm), `src/everyquery/config.py`
+(its immutable configuration), `algorithms/<profile>/model.yaml`, and
+`tests/e2e.py`. Implement the selected profile methods, define exact intermediate compatibility checks in
+`validate_inputs`,
+finalize MEDS-DEV command strings, and complete the report. Remove a profile from `STUB_PROFILES` only after it runs end to end. Complete every declared profile.
+
+For each generated test and its purpose, read [the test guide](docs/TESTING.md).
+
+## Configuration and execution ownership
+
+Declare typed fields/defaults in `EveryQueryConfig`, with `validate()` for constraints. Pass
+`config_file=/path/config.yaml` to a step for a JSON/YAML values mapping; unknown fields fail. Core saves
+the complete resolved config and original typed request as `config.json` and `request.json` in each
+published artifact. These JSON envelopes can be reloaded with the corresponding explicit classes.
+
+Algorithm methods receive typed requests, write payloads into `request.output.directory` (staging), and
+return `PayloadMetadata`. `create_repository().run(...)` constructs a fresh algorithm and delegates to
+core's runner. It owns measurements, prediction validation, optional post-score truth attachment,
+metadata and publication. Never publish from inside algorithm methods or write the reserved metadata files.
+Reopen fitted artifacts on each step. Test config/request round trips and execution in a fresh process.
 
 ## Verification
 
@@ -56,20 +122,20 @@ uv run pytest -m real_data -rs
 ```
 
 - The default suite runs the local end-to-end adapter and contract tests.
-- `meds_dev` registers `model.yaml`, installs this repository from `requirements.txt` in an isolated
+- `meds_dev` registers `algorithms/<profile>/model.yaml`, installs this repository from `requirements.txt` in an isolated
   environment, and executes MEDS-DEV's real command slots.
-- `real_data` runs the full selected model profile on the MEDS-DEV MIMIC-IV demo, the pinned
+- `real_data` runs the full selected algorithm profile on the MEDS-DEV MIMIC-IV demo, the pinned
   `mortality/in_icu/first_24h` task, and MEDS-DEV's
   MIMIC predicates. Set `MEDS_DEMO_DIR` to reuse an existing demo and `MEDS_DEV_DIR` to reuse a checkout.
 
 Automatic provisioning pins MEDS-DEV PR #330's tested commit, which has the `{predicates_path}`
 passthrough (PR #325) and the
-`{task_criteria_path}` passthrough this zero-shot model needs. Set `MEDS_DEV_REF` to use another
+`{task_criteria_path}` passthrough this zero-shot algorithm needs. Set `MEDS_DEV_REF` to use another
 revision containing those capabilities. A checkout supplied through `MEDS_DEV_DIR` is checked and fails
 clearly if it cannot populate them.
 
-Both integration tiers explicitly `model_stub`-skip until implementation is complete. A completed port
-must have zero `model_stub` skips and must account for every other skip using `-rs` output.
+Both integration tiers explicitly `algorithm_stub`-skip until implementation is complete. A completed port
+must have zero `algorithm_stub` skips and must account for every other skip using `-rs` output.
 
 These commands are gates, not an unordered checklist. Follow the canonical staged workflow in
 [docs/IMPLEMENTATION_GUIDE.md](docs/IMPLEMENTATION_GUIDE.md): local, MEDS-DEV, pre-demo report and human
@@ -94,12 +160,12 @@ Time and memory are evidence, not portable test thresholds.
 
 ```bash
 $EDITOR slurm/config.sh
-./slurm/submit.sh --dry-run
-./slurm/submit.sh
+PROFILE=zero_shot_direct ./slurm/submit.sh --dry-run
+PROFILE=zero_shot_direct ./slurm/submit.sh
 scripts/github-sync.sh <run-id>
 ```
 
-SLURM follows the selected model profile and chains stages by successful dependencies. Structured evidence belongs
+SLURM follows the selected algorithm profile and chains stages by successful dependencies. Structured evidence belongs
 under `runs/<run-id>/`; raw logs, datasets, checkpoints, and credentials do not. GitHub synchronization
 pushes a `runs/everyquery/<run-id>` branch and optionally opens a draft PR. A failed push leaves the
 result committed and recoverable locally.
