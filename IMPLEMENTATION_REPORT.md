@@ -181,7 +181,8 @@ The runner writes `manifest.yaml`, `config.json` and `request.json` into every a
 | Suite/run | Exact command | Pass/skip counts | Coverage/result |
 |---|---|---|---|
 | Local (WSL Ubuntu, 12 CPU cores, no GPU) | `pytest -rs` | 16 passed, 3 skipped, 11.6 min | all held-out keys covered; signal AUROC 0.736, control 0.525. Skips: the null-world test (zero-shot profile, by design) and the unselected `meds_dev` / `real_data` gates |
-| MEDS-DEV | `pytest -m meds_dev -rs` | MEDS_DEV_RESULT | MEDS_DEV_COVERAGE |
+| MEDS-DEV | `pytest -m meds_dev -rs` | 1 passed, 3.2 min | `mode=full` through MEDS-DEV @ 19a8aa3 (the revision pinned by the conformance suite, with the four-slot `commands` format); predictions cover every held-out key |
+| Distribution | `bash scripts/check_distribution.sh` | passed | wheel built from the sdist, `twine check --strict`, installed in a clean environment from PyPI dependencies only |
 | MIMIC-IV demo | `pytest -m real_data -rs` | not rerun after the migration | last run before the migration: 1 passed (see **MIMIC-IV demo**) |
 | Full target dataset (name/revision: not selected) | not run | — | — |
 
