@@ -21,6 +21,10 @@ from .synthetic_ehr import build_icu_dataset
 
 MORTALITY = TASKS / "mortality_in_icu_first_24h.yaml"
 HYPONATREMIA = TASKS / "hyponatremia_first_24h.yaml"
+# MEDS-DEV's standard layout: a trigger-rooted window ending exactly at the prediction time, the label
+# window starting at its end. Refused before 0.1.2.
+IN_HOSPITAL = TASKS / "mortality_in_hospital_first_24h_of_icu.yaml"
+HYPONATREMIA_STAY = TASKS / "hyponatremia_until_discharge_after_24h.yaml"
 KEYS = ["subject_id", "prediction_time"]
 
 
@@ -68,7 +72,11 @@ def aces_labels(criteria: Path, events: pl.DataFrame, predicates: Path = DEFAULT
     return extract(TaskExtractorConfig.load(criteria, predicates), events)
 
 
-@pytest.mark.parametrize("task", [MORTALITY, HYPONATREMIA], ids=["mortality", "hyponatremia"])
+@pytest.mark.parametrize(
+    "task",
+    [MORTALITY, HYPONATREMIA, IN_HOSPITAL, HYPONATREMIA_STAY],
+    ids=["mortality", "hyponatremia", "in_hospital_of_icu", "hyponatremia_until_discharge"],
+)
 def test_rebase_preserves_every_label_on_the_original_cohort(task, raw_events, tmp_path):
     rebased, steps = rebase_on_prediction_time(yaml.safe_load(task.read_text()))
     assert steps and all(s["direction"] == "exact" for s in steps)
@@ -189,3 +197,34 @@ def test_decode_combines_nodes_applies_the_ratio_and_declares_fallback():
     expected = (1 - 0.8 * 0.5) / 0.8
     assert decoded["predicted_boolean_probability"].to_list() == pytest.approx([expected, expected])
     assert decoded["eq_scored"].to_list() == [True, False]
+
+
+@pytest.mark.parametrize("task", [IN_HOSPITAL, HYPONATREMIA_STAY], ids=["in_hospital_of_icu", "hyponatremia_stay"])
+def test_a_window_ending_at_the_prediction_time_is_repointed_not_refused(task, vocab, tmp_path):
+    raw = yaml.safe_load(task.read_text())
+    assert raw["windows"]["target"]["start"] == "in_stay.end"
+    rebased, steps = rebase_on_prediction_time(raw)
+    assert rebased["windows"]["target"]["start"] == "input.end"
+    assert rebased["windows"]["in_stay"] == raw["windows"]["in_stay"], "the window itself is untouched"
+    assert [s["direction"] for s in steps] == ["exact"]
+    assert "target.start: in_stay.end -> input.end" in steps[0]["detail"]
+    plan = encode_task(task, DEFAULT_PREDICATES, vocab, tmp_path)
+    assert [s["name"] for s in plan.steps][:2] == ["rebase_on_prediction_time", "normalize"]
+
+
+def test_in_hospital_mortality_plan_agrees_with_aces(vocab, raw_events, eq_events, tmp_path):
+    plan = encode_task(IN_HOSPITAL, DEFAULT_PREDICATES, vocab, tmp_path)
+    checked = oracle_answers(plan, eq_events, aces_labels(IN_HOSPITAL, raw_events), vocab)
+    assert checked.height > 0
+    assert checked["conditions_hold"].all()
+    assert (checked["oracle_label"] == checked["boolean_value"]).all()
+
+
+def test_a_window_ending_before_the_prediction_time_still_refuses_a_label_hanging_off_it(vocab, tmp_path):
+    """A label window starting before the prediction time is genuinely not future-only."""
+    raw = yaml.safe_load(IN_HOSPITAL.read_text())
+    raw["windows"]["in_stay"]["end"] = "start + 12h"
+    task = tmp_path / "early.yaml"
+    task.write_text(yaml.safe_dump(raw, sort_keys=False))
+    with pytest.raises(UnposableTask, match="not posable"):
+        encode_task(task, DEFAULT_PREDICATES, vocab, tmp_path / "work")

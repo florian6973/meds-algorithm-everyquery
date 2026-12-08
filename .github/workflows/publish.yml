@@ -9,6 +9,10 @@ on:
         options: [testpypi, pypi]
         default: testpypi
         required: true
+      run_tests:
+        description: Run the test suite (about an hour). Release metadata and distribution checks always run.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -34,7 +38,8 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
       - run: uv sync --locked --extra test
       - run: uv run --no-sync python scripts/check_release.py
-      - run: uv run --no-sync pytest -rs
+      - if: ${{ inputs.run_tests }}
+        run: uv run --no-sync pytest -rs
       - run: bash scripts/check_distribution.sh
       - uses: actions/upload-artifact@v4
         with:
