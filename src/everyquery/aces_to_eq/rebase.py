@@ -6,6 +6,13 @@ off such a window) or drops the window as pre-prediction cohort selection, losin
 every row the original configuration extracts, this rewrite gives the same label: a window ``(trigger,
 trigger + L]`` with ``L > Δ`` becomes ``(t₀, t₀ + (L − Δ)]`` with the same end, keeping only *never*
 constraints, which hold over every part of the window on a cohort row.
+
+A window ``(trigger, trigger + Δ]`` that ends exactly at the prediction time is MEDS-DEV's standard layout
+(``in_stay: start: trigger, end: start + 24h`` next to ``input: end: trigger + 24h``, with the label window
+starting at ``in_stay.end``). It lies wholly before the prediction time and stays as it is (upstream cohort
+selection), but every other window that starts or ends at its end is re-pointed at the prediction-time node:
+the two are the same timestamp on every row, by construction, so no label changes. Without this the label
+hangs off a node the future-only check cannot place after the prediction time, and the task is refused.
 """
 
 from __future__ import annotations
@@ -56,6 +63,25 @@ def prediction_offset(window: dict[str, Any]) -> timedelta | None:
     return None
 
 
+def _repoint_end(windows: dict[str, Any], name: str, node: str, length: timedelta) -> list[dict[str, Any]]:
+    """Re-point references to ``<name>.end`` (which is ``trigger + Δ``, the prediction time) at ``node``."""
+    pattern = re.compile(rf"^{re.escape(name)}\.end(?![\w.])")
+    moved = []
+    for other_name, other in windows.items():
+        for side in ("start", "end"):
+            value = other.get(side)
+            if isinstance(value, str) and pattern.match(value.strip()):
+                other[side] = pattern.sub(node, value.strip())
+                moved.append(f"{other_name}.{side}")
+    if not moved:
+        return []
+    detail = (
+        f"{name}: (trigger, trigger + {render_timedelta(length)}] ends at the prediction time; "
+        f"{', '.join(moved)}: {name}.end -> {node}"
+    )
+    return [{"name": STEP, "kind": "label_preserving", "direction": "exact", "detail": detail}]
+
+
 def rebase_on_prediction_time(criteria: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Return the rewritten raw criteria and one ledger step per rewritten window.
 
@@ -89,7 +115,10 @@ def rebase_on_prediction_time(criteria: dict[str, Any]) -> tuple[dict[str, Any],
         if name == index_name or window.get("label") or not _is_trigger(window.get("start")):
             continue
         length = _offset(window.get("end"), "start")
-        if length is None or length <= delta:
+        if length is not None and length == delta:
+            steps.extend(_repoint_end(rebased["windows"], name, node, length))
+            continue
+        if length is None or length < delta:
             continue
         kept, dropped = {}, []
         for predicate, constraint in (window.get("has") or {}).items():

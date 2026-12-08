@@ -1,7 +1,9 @@
 # Dataset predicates for tests/synthetic_ehr.py, named and shaped like MEDS-DEV's MIMIC-IV predicates.
-# The two task files next to this one are verbatim copies of MEDS-DEV @ 19a8aa3:
+# The task files next to this one are verbatim copies of MEDS-DEV (the first two @ 19a8aa3, the others @ 0d720e2):
 #   mortality_in_icu_first_24h.yaml  <- src/MEDS_DEV/tasks/mortality/in_icu/first_24h.yaml
 #   hyponatremia_first_24h.yaml      <- src/MEDS_DEV/tasks/abnormal_lab/blood_chemistry/hyponatremia/first_24h.yaml
+#   mortality_in_hospital_first_24h_of_icu.yaml <- src/MEDS_DEV/tasks/mortality/in_hospital/first_24h_of_icu.yaml
+#   hyponatremia_until_discharge_after_24h.yaml <- src/MEDS_DEV/tasks/abnormal_lab/blood_chemistry/hyponatremia/until_discharge_after_24h.yaml
 predicates:
   hospital_admission:
     code: { regex: "^HOSPITAL_ADMISSION//.*" }

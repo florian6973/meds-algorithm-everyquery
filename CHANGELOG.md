@@ -1,5 +1,17 @@
 # Changes
 
+## 0.1.2
+
+- The rebase pre-pass handles a trigger-rooted window that ends exactly at the prediction time, MEDS-DEV's
+  standard layout (`in_stay: (trigger, trigger + 24h]` with the label window starting at `in_stay.end`, and
+  the prediction time at `trigger + 24h`). References to that window's end are re-pointed at the
+  prediction-time node, which is the same timestamp on every row, so no label changes; the window itself is
+  kept as upstream cohort selection. 0.1.1 only rebased windows longer than the prediction offset, so the
+  label hung off a node the future-only check could not place, and these tasks were refused as "not posable
+  from the prediction time": 16 of the 23 tasks of a full CDSL run.
+- `publish.yml` takes `run_tests` (default true) to skip the test suite at release; the release metadata and
+  distribution checks always run.
+
 ## 0.1.1
 
 - `pretrain` roots `EQ_train` at the artifact's `run/` (`trainer.default_root_dir`, passed after
