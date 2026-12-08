@@ -36,6 +36,10 @@ class SamplerConfig(Serializable):
         return [f"{key}={value}" for key, value in values.items() if value is not None]
 
 
+#: EQ_train settings the adapter sets itself; an override would move the run where prediction cannot find it.
+_OWNED_TRAIN_KEYS = ("output_dir", "trainer.default_root_dir")
+
+
 @dataclass(frozen=True)
 class EveryQueryConfig(AlgorithmConfig):
     """Settings of the three steps.
@@ -80,5 +84,11 @@ class EveryQueryConfig(AlgorithmConfig):
             raise ValueError("train_config must name an EQ_train configuration")
         if any("=" not in override for override in self.train_overrides):
             raise ValueError("train_overrides must be key=value Hydra overrides")
+        owned = [o for o in self.train_overrides if o.split("=", 1)[0].lstrip("+~") in _OWNED_TRAIN_KEYS]
+        if owned:
+            raise ValueError(
+                f"train_overrides may not set {owned}: the pretrained artifact's layout (its run/ directory) "
+                "is fixed so that prediction can load it"
+            )
         if self.batch_size is not None and self.batch_size < 1:
             raise ValueError("batch_size must be positive")
