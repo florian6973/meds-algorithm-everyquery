@@ -49,6 +49,31 @@ KEYS = ["subject_id", "prediction_time"]
 _EXPECTED_INPUTS = {"input_data_dir": DATA, "input_pretrained_algorithm_dir": PRETRAINED}
 
 
+#: The pretrained artifact's run directory: EQ_train's root, read back by EQ_predict_multitask.
+RUN_DIR = "run"
+
+
+def _check_run_dir(run_dir: Path) -> None:
+    """Refuse a pretrained run that EQ_predict_multitask could not load, naming what is missing.
+
+    Checked when pretraining ends, so a layout problem fails the one pretraining step rather than every
+    prediction made from it.
+    """
+    missing = []
+    if not (run_dir / "resolved_config.yaml").is_file():
+        missing.append("resolved_config.yaml")
+    # EQ_predict_multitask's loader reads best_model.ckpt, else checkpoints/last.ckpt.
+    if not ((run_dir / "best_model.ckpt").is_file() or (run_dir / "checkpoints").is_dir()):
+        missing.append("checkpoint")
+    if missing:
+        found = sorted(p.relative_to(run_dir).as_posix() for p in run_dir.rglob("resolved_config.yaml"))
+        raise RuntimeError(
+            f"the pretrained run at {run_dir} has no {' or '.join(missing)}"
+            + (f"; resolved_config.yaml was written under {found}" if found else "")
+            + ". EQ_train must be rooted at this directory (trainer.default_root_dir)."
+        )
+
+
 def _bin(name: str) -> str:
     """An EveryQuery CLI from this interpreter's environment (MEDS-DEV runs us in an isolated venv)."""
     candidate = Path(sys.executable).parent / name
@@ -151,9 +176,14 @@ class EveryQuery(ZeroShotDirectAlgorithm):
                 f"lightning_module.model.ontology_dir={data / 'ontology'}",
                 f"seed={seed}",
                 *self.config.train_overrides,
+                # Last, so it wins: the run directory is this artifact's `run/`, whatever the training
+                # configuration says. EveryQuery's production configuration roots the run at Hydra's dated
+                # output directory (`run/<date>/<time>`), where predict_zero_shot_direct never looks.
+                f"trainer.default_root_dir={staging / RUN_DIR}",
             ],
             cwd=staging,
         )
+        _check_run_dir(staging / RUN_DIR)
         if not self.config.keep_sequences:
             shutil.rmtree(sequences)  # training-only; EQ_predict_multitask never reads them
         return PRETRAINED
@@ -162,7 +192,8 @@ class EveryQuery(ZeroShotDirectAlgorithm):
         """Plan the task as EveryQuery queries, score them, and decode one probability per index row."""
         staging = request.output.directory
         data = request.data.directory
-        run_dir = request.pretrained.directory / "run"
+        run_dir = request.pretrained.directory / RUN_DIR
+        _check_run_dir(run_dir)
         resolved = yaml.safe_load((run_dir / "resolved_config.yaml").read_text())
         max_conditions = int(resolved["lightning_module"]["model"]["max_windows"]) - 1
         splits = list(request.index.splits)

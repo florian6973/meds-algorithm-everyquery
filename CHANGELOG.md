@@ -1,5 +1,15 @@
 # Changes
 
+## 0.1.1
+
+- `pretrain` roots `EQ_train` at the artifact's `run/` (`trainer.default_root_dir`, passed after
+  `train_overrides`). EveryQuery's production training configuration roots it at Hydra's dated output
+  directory (`run/<date>/<time>`), so a full-data pretraining completed and every `predict_zero_shot_direct`
+  then failed on a missing `run/resolved_config.yaml`. The demo configuration was unaffected.
+- `train_overrides` may no longer set `output_dir` or `trainer.default_root_dir`.
+- `pretrain` and `predict_zero_shot_direct` check that `run/` holds `resolved_config.yaml` and a checkpoint,
+  so a misplaced run fails the pretraining step and names where its configuration was written.
+
 ## 0.1.0
 
 First release.

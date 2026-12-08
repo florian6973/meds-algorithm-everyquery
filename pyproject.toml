@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "meds-algorithm-everyquery"
-version = "0.1.0"
+version = "0.1.1"
 description = "EveryQuery (conditional multitask) used zero-shot through an ACES-to-EveryQuery task translator."
 readme = "README.md"
 authors = [{name = "Florent Pollet", email = "ffp2106@cumc.columbia.edu"}]
