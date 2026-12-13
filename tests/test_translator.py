@@ -228,3 +228,47 @@ def test_a_window_ending_before_the_prediction_time_still_refuses_a_label_hangin
     task.write_text(yaml.safe_dump(raw, sort_keys=False))
     with pytest.raises(UnposableTask, match="not posable"):
         encode_task(task, DEFAULT_PREDICATES, vocab, tmp_path / "work")
+
+
+
+def test_any_event_criteria_are_dropped_not_crashed_on(vocab, tmp_path):
+    """ACES's built-in ``_ANY_EVENT`` is not a predicate. MEDS-DEV's FoMoH tasks require it before the prediction
+    time (record history) and after it (the record continues), and planning raised ``KeyError: '_ANY_EVENT'``.
+
+    The target here is a fixed 30 days, as in FoMoH: with an event-bounded target the bound itself already proves
+    a later event, and normalization removes the follow-up criterion before planning.
+    """
+    raw = yaml.safe_load(MORTALITY.read_text())
+    raw["windows"]["target"]["end"] = "start + 30d"
+    base = tmp_path / "base.yaml"
+    base.write_text(yaml.safe_dump(raw, sort_keys=False))
+    raw["windows"]["history"] = {
+        "start": None,
+        "end": "input.end - 730d",
+        "start_inclusive": True,
+        "end_inclusive": True,
+        "has": {"_ANY_EVENT": "(1, None)"},
+    }
+    raw["windows"]["follow_up"] = {
+        "start": "input.end",
+        "end": None,
+        "start_inclusive": False,
+        "end_inclusive": True,
+        "has": {"_ANY_EVENT": "(1, None)"},
+    }
+    task = tmp_path / "any_event.yaml"
+    task.write_text(yaml.safe_dump(raw, sort_keys=False))
+
+    plan = encode_task(task, DEFAULT_PREDICATES, vocab, tmp_path / "work")
+    reference = encode_task(base, DEFAULT_PREDICATES, vocab, tmp_path / "ref")
+    # The pre-prediction window is upstream cohort selection; the follow-up one leaves one dropped criterion and
+    # changes nothing else.
+    assert (plan.window, plan.label_groups, plan.conditions, plan.denominator) == (
+        reference.window,
+        reference.label_groups,
+        reference.conditions,
+        reference.denominator,
+    )
+    added = [s for s in plan.steps if s not in reference.steps]
+    assert [s["name"] for s in added] == ["dropped_criterion"]
+    assert "_ANY_EVENT (1, None)" in added[0]["detail"] and "every event" in added[0]["detail"]

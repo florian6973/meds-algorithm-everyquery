@@ -2,6 +2,12 @@
 
 ## 0.1.3
 
+- Criteria on ACES's built-in `_ANY_EVENT` (every event but `MEDS_BIRTH`) no longer crash the task translator
+  (`KeyError: '_ANY_EVENT'`): it is not a predicate, and the planner looked it up as one. MEDS-DEV's FoMoH
+  new-diagnosis tasks use it. Before the prediction time it is upstream cohort selection, as any such window; after
+  it ("the record continues") it is a `dropped_criterion` step, since EveryQuery answers about one code or node
+  and has no "any event" node to force. Every cohort row satisfies it anyway. A window bounded by `_ANY_EVENT` in a
+  criterion is dropped the same way ("no window form").
 - `n_subjects_per_shard` sets the shard size of the re-sharding (`do_reshard: true`); `None` keeps EveryQuery's
   10,000. Every MEDS-Transforms stage and pretraining's labeling (Stage 4M) hold one whole shard, so memory
   grows with events per shard. On HIRID (~775M events, ~23,000 per subject) 10,000 subjects is ~200M events per
