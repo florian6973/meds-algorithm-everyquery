@@ -49,6 +49,10 @@ class EveryQueryConfig(AlgorithmConfig):
     - ``min_subjects_per_code``, ``min_events_per_subject``: the code and subject filters. The defaults are
       EveryQuery's.
     - ``do_reshard``: re-shard the dataset before tensorizing it.
+    - ``n_subjects_per_shard``: the shard size of that re-sharding; ``None`` keeps EveryQuery's 10,000. Every
+      MEDS-Transforms stage and pretraining's labeling hold one whole shard, so memory grows with events per
+      shard: on an event-dense dataset (HIRID, ~23,000 events per subject) 10,000 subjects is ~200M events and
+      runs out of 256 GB. Requires ``do_reshard``.
 
     Pretraining (``EQ_generate_multitask_sequences``, then ``EQ_train``):
 
@@ -68,6 +72,7 @@ class EveryQueryConfig(AlgorithmConfig):
     min_subjects_per_code: int = 1000
     min_events_per_subject: int = 10
     do_reshard: bool = False
+    n_subjects_per_shard: int | None = None
     sampler: SamplerConfig = field(default_factory=SamplerConfig)
     train_config: str = "conditional_multitask_ar_config"
     train_overrides: tuple[str, ...] = ()
@@ -90,5 +95,10 @@ class EveryQueryConfig(AlgorithmConfig):
                 f"train_overrides may not set {owned}: the pretrained artifact's layout (its run/ directory) "
                 "is fixed so that prediction can load it"
             )
+        if self.n_subjects_per_shard is not None:
+            if not self.do_reshard:
+                raise ValueError("n_subjects_per_shard needs do_reshard: true")
+            if self.n_subjects_per_shard < 1:
+                raise ValueError("n_subjects_per_shard must be positive")
         if self.batch_size is not None and self.batch_size < 1:
             raise ValueError("batch_size must be positive")

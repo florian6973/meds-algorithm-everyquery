@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+from importlib import resources
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,30 @@ def _bin(name: str) -> str:
     return str(candidate) if candidate.exists() else name
 
 
+def _reshard_with_shard_size(meds_dir: Path, staging: Path, n_subjects_per_shard: int, env: Mapping[str, str]) -> None:
+    """EveryQuery's re-sharding pre-MTD pipeline, with another shard size.
+
+    ``EQ_process_data`` hardcodes ``n_subjects_per_shard: 10000`` in its ``_reshard_data.yaml``, and skips that
+    pipeline when ``intermediate/.done`` exists. So this runs the same pipeline file, with only the shard size
+    changed, into the same ``intermediate`` directory, and marks it done; ``EQ_process_data`` then tensorizes it.
+    """
+    source = resources.files("every_query.preprocessing") / "configs" / "_reshard_data.yaml"
+    text = source.read_text()
+    default = "n_subjects_per_shard: 10000"
+    if text.count(default) != 1:
+        raise RuntimeError(f"EveryQuery's _reshard_data.yaml no longer has exactly one {default!r}")
+    intermediate = staging / "intermediate"
+    intermediate.mkdir(parents=True, exist_ok=True)
+    pipeline = staging / "_reshard_data.yaml"
+    pipeline.write_text(text.replace(default, f"n_subjects_per_shard: {int(n_subjects_per_shard)}"))
+    _run(
+        [_bin("MEDS_transform-pipeline"), pipeline],
+        cwd=staging,
+        env={**env, "RAW_MEDS_DIR": str(meds_dir), "MTD_INPUT_DIR": str(intermediate)},
+    )
+    (intermediate / ".done").touch()
+
+
 def _run(cmd: list[Any], cwd: Path, env: Mapping[str, str] | None = None) -> None:
     """Run an EveryQuery CLI from ``cwd`` (the artifact's staging directory, where its logs belong)."""
     cmd = [str(part) for part in cmd]
@@ -115,6 +140,12 @@ class EveryQuery(ZeroShotDirectAlgorithm):
         so the vocabulary, the value bins and the ontology are train-split statistics.
         """
         staging = request.output.directory
+        filters = {
+            "MIN_SUBJECTS_PER_CODE": str(self.config.min_subjects_per_code),
+            "MIN_EVENTS_PER_SUBJECT": str(self.config.min_events_per_subject),
+        }
+        if self.config.do_reshard and self.config.n_subjects_per_shard is not None:
+            _reshard_with_shard_size(request.meds_dir, staging, self.config.n_subjects_per_shard, filters)
         _run(
             [
                 _bin("EQ_process_data"),
@@ -124,10 +155,7 @@ class EveryQuery(ZeroShotDirectAlgorithm):
                 f"do_reshard={str(self.config.do_reshard).lower()}",
             ],
             cwd=staging,
-            env={
-                "MIN_SUBJECTS_PER_CODE": str(self.config.min_subjects_per_code),
-                "MIN_EVENTS_PER_SUBJECT": str(self.config.min_events_per_subject),
-            },
+            env=filters,
         )
         _run(
             [

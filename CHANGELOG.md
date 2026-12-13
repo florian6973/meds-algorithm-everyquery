@@ -1,5 +1,14 @@
 # Changes
 
+## 0.1.3
+
+- `n_subjects_per_shard` sets the shard size of the re-sharding (`do_reshard: true`); `None` keeps EveryQuery's
+  10,000. Every MEDS-Transforms stage and pretraining's labeling (Stage 4M) hold one whole shard, so memory
+  grows with events per shard. On HIRID (~775M events, ~23,000 per subject) 10,000 subjects is ~200M events per
+  shard: preprocessing (`bin_numeric_values`) and, without re-sharding, labeling ran out of 256 GB. EveryQuery
+  hardcodes the size in `_reshard_data.yaml`, so the wrapper runs that same pipeline file with only the size
+  changed and marks it done; `EQ_process_data` then skips its own re-sharding and tensorizes the result.
+
 ## 0.1.2
 
 - The rebase pre-pass handles a trigger-rooted window that ends exactly at the prediction time, MEDS-DEV's
