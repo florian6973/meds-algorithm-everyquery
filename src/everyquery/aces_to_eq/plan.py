@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
-from aces.types import END_OF_RECORD_KEY
+from aces.types import ANY_EVENT_COLUMN, END_OF_RECORD_KEY
 from aces_relaxations import NormalizedTaskConfig, PredicateExpr, last_link_target, predicate_expr
 from aces_relaxations.constraint_simplification import ConstraintTarget, classify_constraint
 from aces_relaxations.predicates import implication
@@ -21,6 +21,9 @@ from .vocab import END_CODE, EQVocabulary
 EVENT_SENTINEL = -1.0  # EveryQuery's EVENT_BOUND_DURATION_SENTINEL
 EXACT_NEVER = {(None, 0), (0, 0)}
 EXACT_EVER = {(1, None)}
+# ACES's built-in "any event" count (every code but MEDS_BIRTH). It is not a predicate, so no code set or
+# ontology node stands for it.
+EVERY_EVENT = frozenset({ANY_EVENT_COLUMN})
 
 
 def step(name: str, kind: str, direction: str, detail: str) -> dict[str, str]:
@@ -124,6 +127,8 @@ class Planner:
         return frozenset().union(*(self.expr_leaves(child) for child in expr.children))
 
     def predicate_leaves(self, name: str) -> frozenset[str]:
+        if name in EVERY_EVENT:
+            raise UnposableTask(f"{name} counts every event; no EveryQuery code or node stands for it")
         return self.expr_leaves(predicate_expr(self.cfg, name))
 
     def single_node(self, leaves: frozenset[str], role: str, what: str) -> str:
@@ -320,6 +325,11 @@ class Planner:
                 if target is ConstraintTarget.NULL:
                     drop("not ever/never")
                     continue
+                if predicate in EVERY_EVENT:
+                    # E.g. "the record continues after the prediction time". EveryQuery answers about one code
+                    # or node, so there is nothing to force; the cohort rows all satisfy it anyway.
+                    drop("it counts every event, and EveryQuery has no 'any event' node to force")
+                    continue
                 try:
                     leaves = self.predicate_leaves(predicate)
                 except UnposableTask:
@@ -328,7 +338,10 @@ class Planner:
                 if not leaves:
                     drop("no code matches")
                     continue
-                window = self.map_chain(branch.edges, subtract=leaves, what=what)
+                try:
+                    window = self.map_chain(branch.edges, subtract=leaves, what=what)
+                except UnposableTask:  # a window bounded by "any event"
+                    window = None
                 if window is None:
                     drop("no window form")
                     continue
