@@ -28,26 +28,50 @@ GRID_SCHEMA = {
 }
 
 
+def _first_event_times(files: list[Path], subjects: pl.Series) -> pl.LazyFrame:
+    """Each of ``subjects``' first timed event in ``files``: only two columns and those subjects are read.
+
+    The index holds a few thousand tuning/held-out subjects; the MEDS data holds every event of every split.
+    Grouping all of it in memory cost ~27 GB per task on MIMIC-IV, so the subjects are filtered before the
+    group-by, and the caller runs the query on the streaming engine.
+    """
+    return (
+        pl.scan_parquet(files)
+        .select("subject_id", "time")
+        .filter(pl.col("time").is_not_null() & pl.col("subject_id").is_in(subjects.implode()))
+        .group_by("subject_id")
+        .agg(pl.col("time").min().alias("_first_time"))
+    )
+
+
 def scorable_index(index: pl.DataFrame, meds_data_dir: Path) -> pl.DataFrame:
-    """Add each row's ``split`` and whether EveryQuery can score it (a history exists at ``t₀``)."""
-    firsts = []
+    """Add each row's ``split`` and whether EveryQuery can score it (a history exists at ``t₀``).
+
+    Every split is scanned, train included, so that a train row is still labelled ``train`` and refused by
+    the caller; only the index's subjects are kept, so a split without them costs a streaming pass.
+    """
+    subjects = index["subject_id"].unique()
+    firsts = [
+        pl.DataFrame(
+            schema={"subject_id": index.schema["subject_id"], "_first_time": pl.Datetime("us"), "split": pl.String}
+        )
+    ]
     for split_dir in sorted(Path(meds_data_dir).iterdir()):
         files = (
             sorted(split_dir.rglob("*.parquet"))
             if split_dir.is_dir() and not split_dir.name.startswith(".")
             else []
         )
-        if not files:
+        if not files or subjects.is_empty():
             continue
-        frame = pl.scan_parquet(files).filter(pl.col("time").is_not_null())
         firsts.append(
-            frame.group_by("subject_id")
-            .agg(pl.col("time").min().alias("_first_time"))
+            _first_event_times(files, subjects)
             .with_columns(pl.lit(split_dir.name).alias("split"))
-            .collect()
+            .collect(engine="streaming")
+            .cast({"subject_id": index.schema["subject_id"], "_first_time": pl.Datetime("us")})
         )
     first = pl.concat(firsts)
-    out = index.select(KEYS).join(first, on="subject_id", how="left")
+    out = index.select(KEYS).join(first, on="subject_id", how="left", maintain_order="left")
     scored = pl.col("_first_time").is_not_null() & (pl.col("_first_time") <= pl.col("prediction_time"))
     return out.with_columns(scored.alias("scored")).drop("_first_time")
 
