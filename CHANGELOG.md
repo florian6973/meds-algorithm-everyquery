@@ -1,5 +1,13 @@
 # Changes
 
+## 0.1.4
+
+- Prediction no longer holds the whole dataset in memory to find which index rows have history at the prediction
+  time (`scorable_index`). It grouped every subject's events of every split, train included, in memory: on
+  MIMIC-IV each task's predict job peaked at ~27 GB, flat across tasks. It now reads only `subject_id` and `time`,
+  keeps only the index's subjects before the group-by, and runs on Polars' streaming engine (synthetic 60M events:
+  2.04 GB -> 0.43 GB, same output). Train rows are still labelled and refused.
+
 ## 0.1.3
 
 - Criteria on ACES's built-in `_ANY_EVENT` (every event but `MEDS_BIRTH`) no longer crash the task translator
